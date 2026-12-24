@@ -537,6 +537,21 @@ class LifespanTests(unittest.TestCase):
         self.assertIn("MCP SDK is not installed", self.mock_logger.warning.call_args.args[0])
         tasks.close.assert_called_once()
 
+    def test_lifespan_contains_observability_init_and_shutdown_failures(self) -> None:
+        tasks = MagicMock()
+        with patch("builtins.print"), \
+                patch("ai_assistant.adapters.persistence.checkpointing.cleanup_old_checkpoints"), \
+                patch("ai_assistant.observability.configure_otlp_metrics", side_effect=RuntimeError("m fail")), \
+                patch("ai_assistant.observability.shutdown_observability", side_effect=RuntimeError("s fail")):
+            result = self._run_lifespan(
+                SimpleNamespace(settings=SimpleNamespace(enable_mcp=False), tasks=tasks),
+                MagicMock(available=False),
+            )
+        self.assertEqual(result, "yielded")
+        warnings = [call.args[0] for call in self.mock_logger.warning.call_args_list]
+        self.assertTrue(any("OTLP metrics/logs initialization failed" in msg for msg in warnings))
+        self.assertTrue(any("Closing observability providers failed" in msg for msg in warnings))
+
 
 class OptionalProtocolTests(unittest.TestCase):
     def _run(self, *, enable_a2a: bool, enable_mcp: bool, mcp_available: bool,

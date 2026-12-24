@@ -88,6 +88,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     platform = server.platform
     try:
+        from ai_assistant.observability import (
+            configure_otlp_logging,
+            configure_otlp_metrics,
+        )
+
+        configure_otlp_metrics()
+        configure_otlp_logging()
+    except Exception as e:
+        logger.warning(f"OTLP metrics/logs initialization failed: {e}")
+
+    try:
         retention_days = server.task_retention_days()
         if retention_days > 0:
             removed = platform.tasks.prune(retention_days)
@@ -133,6 +144,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             )
         else:
             _close_shared_stores(server, logger)
+        try:
+            from ai_assistant.observability import shutdown_observability
+
+            shutdown_observability()
+        except Exception as error:
+            logger.warning(f"Closing observability providers failed: {error}")
         logger.info("Server shutdown after %.1fs", time.monotonic() - server._SERVER_START_TIME)
 
 

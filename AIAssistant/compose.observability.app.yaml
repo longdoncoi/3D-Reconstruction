@@ -1,0 +1,19 @@
+# Full-container overlay wiring the containerized ai-assistant service to the
+# OpenTelemetry Collector defined in compose.observability.yaml.
+#
+# Launch full containerized stack:
+#   docker compose -f compose.yaml -f compose.observability.yaml -f compose.observability.app.yaml up -d
+
+services:
+  ai-assistant:
+    depends_on:
+      storage-key-init:
+        condition: service_completed_successfully
+      otel-collector:
+        condition: service_started
+    environment:
+      AGENT_OBSERVABILITY: "1"
+      AGENT_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
+      AGENT_OTLP_METRICS_ENDPOINT: http://otel-collector:4318/v1/metrics
+      AGENT_OTLP_LOGS_ENDPOINT: http://otel-collector:4318/v1/logs
+      OTEL_SERVICE_NAME: ai-assistant

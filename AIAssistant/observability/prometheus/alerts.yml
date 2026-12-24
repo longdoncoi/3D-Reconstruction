@@ -1,0 +1,90 @@
+groups:
+  - name: ai-assistant-slo
+    rules:
+      - alert: HighThrottleRate
+        expr: sum by (surface) (rate(agent_http_throttled_total[5m])) > 0.5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High admission throttle rate on {{ $labels.surface }}"
+          description: "Requests refused by the admission governor exceed 0.5/s over 5m."
+
+      - alert: High503Rate
+        expr: sum(rate(agent_http_requests_total{status="503"}[5m])) > 0.1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated HTTP 503 overload responses"
+          description: "503 responses exceed 0.1/s over 5m; investigate run budget saturation."
+
+      - alert: High5xxErrorRatio
+        expr: |
+          sum(rate(agent_http_requests_total{status=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(agent_http_requests_total[5m])), 1e-9) > 0.01
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "AI Assistant 5xx error ratio above 1%"
+          description: "HTTP 5xx error ratio has exceeded 1% for 5 minutes."
+
+      - alert: HighHttpP95Latency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le, route) (rate(agent_http_request_duration_seconds_bucket[5m]))
+          ) > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High HTTP p95 latency on {{ $labels.route }}"
+          description: "HTTP p95 latency exceeded 10s for 5 minutes."
+
+      - alert: HighToolErrorRate
+        expr: |
+          sum by (tool) (rate(agent_tool_calls_total{outcome="error"}[5m]))
+          /
+          clamp_min(sum by (tool) (rate(agent_tool_calls_total[5m])), 1e-9) > 0.10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High error ratio for tool {{ $labels.tool }}"
+          description: "Tool error ratio exceeded 10% over 5 minutes."
+
+      - alert: HighLlmErrorRate
+        expr: |
+          sum by (mode) (rate(agent_llm_requests_total{outcome="error"}[5m]))
+          /
+          clamp_min(sum by (mode) (rate(agent_llm_requests_total[5m])), 1e-9) > 0.10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High LLM completion error ratio in mode {{ $labels.mode }}"
+          description: "LLM error ratio exceeded 10% over 5 minutes."
+
+      - alert: OTelCollectorDown
+        expr: up{job="otel-collector-metrics"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "OpenTelemetry Collector scrape target is down"
+          description: "Prometheus cannot scrape otel-collector:8889 for more than 1 minute."
+
+      - alert: OTelCollectorExportFailures
+        expr: |
+          sum(rate(otelcol_exporter_send_failed_spans[5m]))
+          + sum(rate(otelcol_exporter_send_failed_metric_points[5m]))
+          + sum(rate(otelcol_exporter_send_failed_log_records[5m])) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "OpenTelemetry Collector failed to export telemetry"
+          description: "One or more Collector exporters (Jaeger, Prometheus, or Loki) are dropping records."

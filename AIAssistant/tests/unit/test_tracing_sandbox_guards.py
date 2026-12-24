@@ -112,7 +112,8 @@ class OtlpExporterWiringTests(unittest.TestCase):
         sdk_trace = ModuleType("opentelemetry.sdk.trace")
 
         class _Provider:
-            def __init__(self) -> None:
+            def __init__(self, resource: object = None) -> None:
+                self.resource = resource
                 self.processors: list = []
 
             def add_span_processor(self, processor: object) -> None:
@@ -386,6 +387,271 @@ class ResilientOtlpExporterTests(unittest.TestCase):
         self.assertEqual(exporter.export(["s1"]), "FAILURE")
         self.assertFalse(exporter.force_flush())
         self.assertEqual(inner.exported, [])
+
+    def test_resilient_wrapper_forwards_metric_exporter_preferences(self) -> None:
+        inner = SimpleNamespace(_preferred_temporality={"c": 1}, _preferred_aggregation={"c": 2})
+        exporter = tracing._ResilientOtlpExporter(inner, "http://localhost:4318/v1/metrics")
+        self.assertEqual(exporter._preferred_temporality, {"c": 1})
+        self.assertEqual(exporter._preferred_aggregation, {"c": 2})
+
+
+class OtlpMetricsAndLoggingWiringTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._saved = (
+            tracing._tracer,
+            tracing._tracer_provider,
+            tracing._meter_provider,
+            tracing._logger_provider,
+            tracing._otel_log_handler,
+        )
+        tracing._tracer = None
+        tracing._tracer_provider = None
+        tracing._meter_provider = None
+        tracing._logger_provider = None
+        tracing._otel_log_handler = None
+        self.addCleanup(self._restore)
+
+    def _restore(self) -> None:
+        tracing.set_otel_meter(None)
+        (
+            tracing._tracer,
+            tracing._tracer_provider,
+            tracing._meter_provider,
+            tracing._logger_provider,
+            tracing._otel_log_handler,
+        ) = self._saved
+
+    def _fake_resource_mod(self) -> object:
+        from types import ModuleType
+
+        mod = ModuleType("opentelemetry.sdk.resources")
+
+        class _Resource:
+            @classmethod
+            def create(cls, attrs: dict) -> dict:
+                return {"resource": attrs}
+
+        mod.Resource = _Resource  # type: ignore[attr-defined]
+        return mod
+
+    def _fake_metrics_modules(self, *, installed: bool = True, with_resource: bool = True) -> dict:
+        from types import ModuleType
+
+        recorded: dict[str, object] = {}
+        self._recorded_metrics = recorded
+
+        class _MeterProvider:
+            def __init__(self, *, metric_readers=None, resource=None, views=None) -> None:
+                recorded["resource"] = resource
+                recorded["readers"] = metric_readers
+                recorded["views"] = views
+                self.shut_down = False
+
+            def get_meter(self, name: str) -> object:
+                recorded["meter_name"] = name
+                return SimpleNamespace(
+                    create_counter=lambda n, **kw: SimpleNamespace(name=n, add=lambda *a: None),
+                    create_histogram=lambda n, **kw: SimpleNamespace(name=n, record=lambda *a: None),
+                    create_up_down_counter=lambda n, **kw: SimpleNamespace(name=n, add=lambda *a: None),
+                    create_observable_gauge=lambda n, **kw: SimpleNamespace(name=n),
+                    create_observable_counter=lambda n, **kw: SimpleNamespace(name=n),
+                )
+
+            def shutdown(self) -> None:
+                self.shut_down = True
+
+        sdk_metrics = ModuleType("opentelemetry.sdk.metrics")
+        sdk_metrics.MeterProvider = _MeterProvider  # type: ignore[attr-defined]
+        metrics_export = ModuleType("opentelemetry.sdk.metrics.export")
+        metrics_export.MetricExportResult = SimpleNamespace(FAILURE="FAILURE")  # type: ignore[attr-defined]
+        metrics_export.PeriodicExportingMetricReader = (  # type: ignore[attr-defined]
+            lambda exp, export_interval_millis=None: ("reader", exp, export_interval_millis)
+        )
+        exporter_mod = ModuleType("opentelemetry.exporter.otlp.proto.http.metric_exporter")
+        exporter_mod.OTLPMetricExporter = lambda endpoint=None: ("metric_exp", endpoint)  # type: ignore[attr-defined]
+        modules: dict = {
+            "opentelemetry": ModuleType("opentelemetry"),
+            "opentelemetry.sdk": ModuleType("opentelemetry.sdk"),
+            "opentelemetry.sdk.metrics": sdk_metrics,
+            "opentelemetry.sdk.metrics.export": metrics_export,
+            "opentelemetry.sdk.resources": self._fake_resource_mod() if with_resource else None,
+            "opentelemetry.exporter": ModuleType("opentelemetry.exporter"),
+            "opentelemetry.exporter.otlp": ModuleType("opentelemetry.exporter.otlp"),
+            "opentelemetry.exporter.otlp.proto": ModuleType("opentelemetry.exporter.otlp.proto"),
+            "opentelemetry.exporter.otlp.proto.http": ModuleType("opentelemetry.exporter.otlp.proto.http"),
+            "opentelemetry.exporter.otlp.proto.http.metric_exporter": exporter_mod if installed else None,
+        }
+        return modules
+
+    def _fake_logs_modules(self, *, installed: bool = True, with_resource: bool = True) -> dict:
+        import logging
+        from types import ModuleType
+
+        recorded: dict[str, object] = {}
+        self._recorded_logs = recorded
+
+        class _LoggerProvider:
+            def __init__(self, *, resource=None) -> None:
+                recorded["resource"] = resource
+                self.processors: list = []
+                self.shut_down = False
+
+            def add_log_record_processor(self, proc: object) -> None:
+                self.processors.append(proc)
+
+            def shutdown(self) -> None:
+                self.shut_down = True
+
+        class _LoggingHandler(logging.Handler):
+            def __init__(self, level: int = 0, logger_provider: object = None) -> None:
+                super().__init__(level=level)
+                self.logger_provider = logger_provider
+                self.closed = False
+
+            def emit(self, record: logging.LogRecord) -> None:
+                pass
+
+            def close(self) -> None:
+                self.closed = True
+                super().close()
+
+        sdk_logs = ModuleType("opentelemetry.sdk._logs")
+        sdk_logs.LoggerProvider = _LoggerProvider  # type: ignore[attr-defined]
+        sdk_logs.LoggingHandler = _LoggingHandler  # type: ignore[attr-defined]
+        logs_export = ModuleType("opentelemetry.sdk._logs.export")
+        logs_export.LogRecordExportResult = SimpleNamespace(FAILURE="FAILURE")  # type: ignore[attr-defined]
+        logs_export.BatchLogRecordProcessor = lambda exp: ("log_proc", exp)  # type: ignore[attr-defined]
+        exporter_mod = ModuleType("opentelemetry.exporter.otlp.proto.http._log_exporter")
+        exporter_mod.OTLPLogExporter = lambda endpoint=None: ("log_exp", endpoint)  # type: ignore[attr-defined]
+        modules: dict = {
+            "opentelemetry": ModuleType("opentelemetry"),
+            "opentelemetry.sdk": ModuleType("opentelemetry.sdk"),
+            "opentelemetry.sdk._logs": sdk_logs,
+            "opentelemetry.sdk._logs.export": logs_export,
+            "opentelemetry.sdk.resources": self._fake_resource_mod() if with_resource else None,
+            "opentelemetry.exporter": ModuleType("opentelemetry.exporter"),
+            "opentelemetry.exporter.otlp": ModuleType("opentelemetry.exporter.otlp"),
+            "opentelemetry.exporter.otlp.proto": ModuleType("opentelemetry.exporter.otlp.proto"),
+            "opentelemetry.exporter.otlp.proto.http": ModuleType("opentelemetry.exporter.otlp.proto.http"),
+            "opentelemetry.exporter.otlp.proto.http._log_exporter": exporter_mod if installed else None,
+        }
+        return modules
+
+    def test_configure_otlp_metrics_arms_and_shutdown(self) -> None:
+        with patch.object(tracing, "otlp_metrics_endpoint", return_value=None):
+            self.assertFalse(tracing.configure_otlp_metrics())
+
+        with (
+            patch.object(tracing, "otlp_metrics_endpoint", return_value="http://c:4318/v1/metrics"),
+            patch.dict(sys.modules, self._fake_metrics_modules(installed=False)),
+            self.assertLogs("ai_assistant.observability.tracing", level="WARNING"),
+        ):
+            self.assertFalse(tracing.configure_otlp_metrics())
+
+        with (
+            patch.object(tracing, "otlp_metrics_endpoint", return_value="http://c:4318/v1/metrics"),
+            patch.object(tracing, "otel_service_name", return_value="ai-assistant"),
+            patch.dict(sys.modules, self._fake_metrics_modules(with_resource=True)),
+        ):
+            self.assertTrue(tracing.configure_otlp_metrics())
+            self.assertTrue(tracing.configure_otlp_metrics())  # idempotent
+        self.assertEqual(self._recorded_metrics["resource"], {"resource": {"service.name": "ai-assistant"}})
+        self.assertEqual(self._recorded_metrics["meter_name"], "3d-reconstruction.agent")
+        provider = tracing._meter_provider
+        tracing.shutdown_observability()
+        self.assertTrue(provider.shut_down)
+        self.assertIsNone(tracing._meter_provider)
+
+        with (
+            patch.object(tracing, "otlp_metrics_endpoint", return_value="http://c:4318/v1/metrics"),
+            patch.dict(sys.modules, self._fake_metrics_modules(with_resource=False)),
+        ):
+            self.assertTrue(tracing.configure_otlp_metrics())
+        self.assertIsNone(self._recorded_metrics["resource"])
+
+    def test_configure_otlp_logging_arms_and_shutdown(self) -> None:
+        import logging
+
+        logger = logging.getLogger("test.otel.logs")
+        logger.handlers.clear()
+
+        with patch.object(tracing, "otlp_logs_endpoint", return_value=None):
+            self.assertFalse(tracing.configure_otlp_logging(logger))
+
+        with (
+            patch.object(tracing, "otlp_logs_endpoint", return_value="http://c:4318/v1/logs"),
+            patch.dict(sys.modules, self._fake_logs_modules(installed=False)),
+            self.assertLogs("ai_assistant.observability.tracing", level="WARNING"),
+        ):
+            self.assertFalse(tracing.configure_otlp_logging(logger))
+
+        with (
+            patch.object(tracing, "otlp_logs_endpoint", return_value="http://c:4318/v1/logs"),
+            patch.object(tracing, "otel_service_name", return_value="ai-assistant"),
+            patch.dict(sys.modules, self._fake_logs_modules(with_resource=True)),
+        ):
+            self.assertTrue(tracing.configure_otlp_logging(logger))
+            self.assertTrue(tracing.configure_otlp_logging(logger))  # idempotent
+        self.assertEqual(len(logger.handlers), 1)
+        handler = tracing._otel_log_handler
+        provider = tracing._logger_provider
+        tracing.shutdown_observability(logger)
+        self.assertEqual(logger.handlers, [])
+        self.assertTrue(handler.closed)
+        self.assertTrue(provider.shut_down)
+
+        # Failing provider shutdown is contained and logged at WARNING.
+        class _BoomProvider:
+            def shutdown(self) -> None:
+                msg = "shutdown boom"
+                raise RuntimeError(msg)
+
+        with self.assertLogs("ai_assistant.observability.tracing", level="WARNING") as caught:
+            tracing._shutdown_provider(_BoomProvider(), "metric")
+        self.assertIn("shutdown boom", caught.output[0])
+
+    def test_build_histogram_views_returns_views_or_empty_without_sdk(self):
+        with patch.dict(sys.modules, {"opentelemetry.sdk.metrics.view": None}):
+            self.assertEqual(tracing._build_histogram_views(), [])
+            with (
+                patch.object(tracing, "otlp_metrics_endpoint", return_value="http://localhost:4318/v1/metrics"),
+                patch.dict(sys.modules, self._fake_metrics_modules()),
+            ):
+                tracing._meter_provider = None
+                self.assertTrue(tracing.configure_otlp_metrics())
+                self.assertIsNone((self._recorded_metrics or {})["views"])
+                tracing.shutdown_observability()
+        from types import ModuleType
+
+        view_mod = ModuleType("opentelemetry.sdk.metrics.view")
+        view_mod.ExplicitBucketHistogramAggregation = (  # type: ignore[attr-defined]
+            lambda boundaries: ("explicit_bucket", boundaries)
+        )
+        view_mod.View = (  # type: ignore[attr-defined]
+            lambda instrument_type, instrument_name, aggregation: (
+                instrument_type,
+                instrument_name,
+                aggregation,
+            )
+        )
+        with patch.dict(sys.modules, {"opentelemetry.sdk.metrics.view": view_mod}):
+            views = tracing._build_histogram_views()
+            self.assertEqual(len(views), len(tracing.HISTOGRAM_BUCKETS))
+            self.assertEqual(
+                {view[1]: view[2] for view in views},
+                {
+                    name: ("explicit_bucket", list(boundaries))
+                    for name, boundaries in tracing.HISTOGRAM_BUCKETS.items()
+                },
+            )
+            with (
+                patch.object(tracing, "otlp_metrics_endpoint", return_value="http://localhost:4318/v1/metrics"),
+                patch.dict(sys.modules, self._fake_metrics_modules()),
+            ):
+                tracing._meter_provider = None
+                self.assertTrue(tracing.configure_otlp_metrics())
+                self.assertEqual((self._recorded_metrics or {})["views"], views)
+                tracing.shutdown_observability()
 
 
 class InlineCodeFlagTests(unittest.TestCase):

@@ -42,6 +42,9 @@ mcp>=1.0.0
 # mcp/fastapi pull this transitively. The explicit floor prevents a lock
 # regeneration from restoring the ReDoS-affected 1.45.1 release.
 opentelemetry-api>=1.45.2
+# cachecontrol/huggingface-hub pull this transitively. Keep the floor explicit
+# so lock regeneration cannot re-introduce the CVE-2026-144333..405 releases.
+filelock>=4.3.0
 # At-rest encryption is exercised with the real AES-GCM provider.
 cryptography>=42.0.0
 coverage>=7.0

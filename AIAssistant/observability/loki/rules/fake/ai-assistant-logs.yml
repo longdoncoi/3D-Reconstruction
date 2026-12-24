@@ -1,0 +1,39 @@
+groups:
+  - name: ai-assistant-logs
+    interval: 1m
+    rules:
+      - alert: HighErrorLogRate
+        expr: |
+          sum by (service_name) (
+            rate({service_name="ai-assistant"} | severity_text=~"ERROR|CRITICAL" [5m])
+          ) > 0.1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated ERROR/CRITICAL log rate for {{ $labels.service_name }}"
+          description: "ERROR/CRITICAL logs exceeded 0.1/s over 5 minutes."
+
+      - alert: UnhandledExceptionBurst
+        expr: |
+          sum by (service_name) (
+            count_over_time({service_name="ai-assistant"} |~ "(?i)(traceback|unhandled exception)" [5m])
+          ) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Traceback or unhandled exception detected in {{ $labels.service_name }}"
+          description: "At least one traceback/unhandled exception appeared in logs within 5 minutes."
+
+      - alert: AuthFailureSpike
+        expr: |
+          sum by (service_name) (
+            rate({service_name="ai-assistant"} |~ "(?i)(unauthorized|invalid token|forbidden|401|403)" [5m])
+          ) > 0.2
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated authentication/authorization failures in {{ $labels.service_name }}"
+          description: "Auth failures exceeded 0.2/s over 5 minutes."

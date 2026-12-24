@@ -314,10 +314,17 @@ class StructuredCompletionTests(unittest.TestCase):
     """Coverage for the planner/critic JSON decoder."""
 
     def test_remote_path(self) -> None:
-        response = {"choices": [{"message": {"content": "  {\"passed\": true}  "}}]}
+        response = {
+            "choices": [{"message": {"content": "  {\"passed\": true}  "}}],
+            "usage": {"prompt_tokens": 12, "completion_tokens": 4},
+        }
         # The structured decoder now runs the same ADR 0018 gate as the
         # constrained one, so exercising the remote branch means opting in.
-        with patch.dict(os.environ, {"AGENT_HYBRID_POLICY": "cloud_allowed"}):
+        with (
+            patch.dict(os.environ, {"AGENT_HYBRID_POLICY": "cloud_allowed"}),
+            patch("ai_assistant.agents.completion.record_token_usage") as tok,
+            patch("ai_assistant.agents.completion.record_llm_request") as req,
+        ):
             out = structured_completion(
                 [], 64, 0.0, {"type": "object"},
                 _FakeRuntime(response),
@@ -325,6 +332,8 @@ class StructuredCompletionTests(unittest.TestCase):
                 openai_compatible_fn=lambda *a, **kw: response,
             )
         self.assertIn("passed", out)
+        tok.assert_called_once_with(12, 4)
+        self.assertEqual(req.call_args.args[:2], ("structured", True))
 
     def test_llama_path_with_fake_grammar(self) -> None:
         fake_grammar = SimpleNamespace(

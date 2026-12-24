@@ -556,6 +556,50 @@ def otlp_exporter_endpoint(env: Mapping[str, str] | None = None) -> str | None:
     return endpoint or None
 
 
+def otel_service_name(env: Mapping[str, str] | None = None) -> str:
+    """Return the OpenTelemetry ``service.name`` resource attribute."""
+    values = os.environ if env is None else env
+    return values.get("OTEL_SERVICE_NAME", "").strip() or "ai-assistant"
+
+
+def _derive_otlp_signal_endpoint(
+    env: Mapping[str, str] | None,
+    override_key: str,
+    signal_path: str,
+) -> str | None:
+    """Resolve an OTLP metrics/logs URL, deriving from the traces URL if needed."""
+    values = os.environ if env is None else env
+    if not observability_enabled(values):
+        return None
+    override = values.get(override_key, "").strip()
+    if override:
+        return override
+    traces = values.get("AGENT_OTLP_ENDPOINT", "").strip()
+    if traces.endswith("/v1/traces"):
+        return f"{traces[:-len('/v1/traces')]}{signal_path}"
+    return None
+
+
+def otlp_metrics_endpoint(env: Mapping[str, str] | None = None) -> str | None:
+    """Return the OTLP HTTP metrics URL (explicit or derived from traces)."""
+    return _derive_otlp_signal_endpoint(env, "AGENT_OTLP_METRICS_ENDPOINT", "/v1/metrics")
+
+
+def otlp_logs_endpoint(env: Mapping[str, str] | None = None) -> str | None:
+    """Return the OTLP HTTP logs URL (explicit or derived from traces)."""
+    return _derive_otlp_signal_endpoint(env, "AGENT_OTLP_LOGS_ENDPOINT", "/v1/logs")
+
+
+def trace_payloads_enabled(env: Mapping[str, str] | None = None) -> bool:
+    """Return whether node input/output payloads attach to OTel spans.
+
+    Defaults to enabled for local debugging; production deployments can set
+    ``AGENT_TRACE_PAYLOADS=0`` to omit request/output payloads from traces.
+    """
+    values = os.environ if env is None else env
+    return values.get("AGENT_TRACE_PAYLOADS", "1").strip().lower() not in {"0", "false", "no", "off"}
+
+
 def a2a_remote_agent_urls(env: Mapping[str, str] | None = None) -> tuple[str, ...]:
     """Return the trusted remote agent card URLs from ``A2A_REMOTE_AGENTS``."""
     values = os.environ if env is None else env

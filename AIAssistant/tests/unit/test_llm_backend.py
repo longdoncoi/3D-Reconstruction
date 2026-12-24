@@ -274,6 +274,55 @@ class LlamaCppBackendCacheAndConfigTests(unittest.TestCase):
             backend = LlamaCppBackend(model_path="m.gguf")
         self.assertIs(backend._llm, instance2)
 
+    def test_thread_env_valid_and_invalid_and_cpu_only_load(self) -> None:
+        instance = MagicMock()
+        with _PatchedLoad(instance), patch.dict(
+            os.environ, {"AI_LLM_THREADS": "4", "AI_LLM_GPU_LAYERS": "0"}
+        ):
+            backend = LlamaCppBackend(model_path="m.gguf")
+        self.assertTrue(backend._used_cpu)
+
+        instance2 = MagicMock()
+        with _PatchedLoad(instance2), patch.dict(
+            os.environ, {"AI_LLM_THREADS": "invalid"}
+        ):
+            backend2 = LlamaCppBackend(model_path="m.gguf")
+        self.assertIs(backend2._llm, instance2)
+
+    def test_configure_thinking_handles_none_closure_and_errors(self) -> None:
+        with patch("ai_assistant.llm.llama_cpp_backend.LlamaCppBackend._load"):
+            backend = LlamaCppBackend(model_path="m.gguf")
+            backend._llm = None
+            backend._configure_thinking()
+
+            formatter = SimpleNamespace(_environment=SimpleNamespace(globals={}))
+
+            def _make_handler(fmt):
+                other = object()
+
+                def _handler():
+                    return (fmt, other)
+
+                return _handler
+
+            def _plain_handler():
+                return None
+
+            backend._llm = SimpleNamespace(
+                _chat_handlers={"plain": _plain_handler, "qwen": _make_handler(formatter)}
+            )
+            with patch.dict(os.environ, {"AI_LLM_ENABLE_THINKING": "1"}):
+                backend._configure_thinking()
+            self.assertTrue(formatter._environment.globals["enable_thinking"])
+
+            class _ExplodingHandlers:
+                def values(self):
+                    msg = "boom"
+                    raise RuntimeError(msg)
+
+            backend._llm = SimpleNamespace(_chat_handlers=_ExplodingHandlers())
+            backend._configure_thinking()
+
 
 # ── Backend factory lifecycle (ADR 0041: no process-wide owner) ──
 

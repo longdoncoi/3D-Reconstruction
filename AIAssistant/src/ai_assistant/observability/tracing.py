@@ -22,14 +22,29 @@ from contextlib import contextmanager
 from typing import Any, Callable, Iterator, Sequence
 from urllib.parse import urlparse
 
-from ai_assistant.settings import observability_enabled, otlp_exporter_endpoint
+from ai_assistant.domain.governance import scrub_pii
+from ai_assistant.settings import (
+    observability_enabled,
+    otel_service_name,
+    otlp_exporter_endpoint,
+    otlp_logs_endpoint,
+    otlp_metrics_endpoint,
+    trace_payloads_enabled,
+)
 
 from .langsmith_integration import (
     _active_langsmith_run,
     finish_langsmith_run,
     start_langsmith_run,
 )
-from .metrics import get_metrics, record_latency
+from .metrics import (
+    HISTOGRAM_BUCKETS,
+    get_metrics,
+    record_latency,
+    record_otel_span_outcome,
+    register_process_metrics,
+    set_otel_meter,
+)
 
 logger = logging.getLogger("ai_assistant.observability.tracing")
 
@@ -40,6 +55,11 @@ _TRACE_ATTRIBUTE_LIMIT = 16_000
 _tracer_lock = threading.Lock()
 # ``False`` is the "disabled" sentinel; otherwise holds the OTel Tracer (or None).
 _tracer: Any = None
+_tracer_provider: Any = None
+_meter_provider: Any = None
+_logger_provider: Any = None
+_otel_log_handler: logging.Handler | None = None
+_OTEL_METRIC_EXPORT_INTERVAL_MILLIS = 15_000
 
 
 def _is_otlp_endpoint_reachable(
@@ -96,6 +116,7 @@ class _ResilientOtlpExporter:
         probe_timeout: float = _OTLP_PROBE_TIMEOUT_SECONDS,
         probe: Callable[[str, float], bool] = _is_otlp_endpoint_reachable,
         clock: Callable[[], float] = time.monotonic,
+        signal_name: str = "spans",
     ) -> None:
         self._inner = inner
         self._endpoint = endpoint
@@ -104,10 +125,19 @@ class _ResilientOtlpExporter:
         self._probe_timeout = probe_timeout
         self._probe = probe
         self._clock = clock
+        self._signal_name = signal_name
         self._verified = False
         self._retry_at = 0.0
         self._unreachable_logged = False
         self._shutdown = False
+
+    @property
+    def _preferred_temporality(self) -> Any:
+        return getattr(self._inner, "_preferred_temporality", None)
+
+    @property
+    def _preferred_aggregation(self) -> Any:
+        return getattr(self._inner, "_preferred_aggregation", None)
 
     def _trip_circuit(self) -> None:
         self._verified = False
@@ -123,27 +153,29 @@ class _ResilientOtlpExporter:
             self._retry_at = self._clock() + self._cooldown_seconds
             if not self._unreachable_logged:
                 logger.info(
-                    "OTLP collector unreachable at %s — spans stay in-process",
+                    "OTLP collector unreachable at %s — %s stay in-process",
                     self._endpoint,
+                    self._signal_name,
                 )
                 self._unreachable_logged = True
             return False
         self._verified = True
         if self._unreachable_logged:
             logger.info(
-                "OTLP collector reachable at %s — resuming span export",
+                "OTLP collector reachable at %s — resuming %s export",
                 self._endpoint,
+                self._signal_name,
             )
             self._unreachable_logged = False
         return True
 
-    def export(self, spans: Sequence[Any]) -> Any:
+    def export(self, batch: Sequence[Any], *args: Any, **kwargs: Any) -> Any:
         if self._shutdown or not self._ensure_collector_ready():
             return self._failure_result
         try:
-            result = self._inner.export(spans)
+            result = self._inner.export(batch, *args, **kwargs)
         except Exception as exc:
-            logger.info("OTLP span export failed (%s) — pausing export", exc)
+            logger.info("OTLP %s export failed (%s) — pausing export", self._signal_name, exc)
             self._trip_circuit()
             return self._failure_result
         if self._failure_result is not None and result == self._failure_result:
@@ -157,13 +189,30 @@ class _ResilientOtlpExporter:
             return True
         return bool(self._inner.force_flush(timeout_millis))
 
-    def shutdown(self) -> None:
+    def shutdown(self, *args: Any, **kwargs: Any) -> None:
         self._shutdown = True
-        self._inner.shutdown()
+        self._inner.shutdown(*args, **kwargs)
+
+
+def _build_otel_resource() -> Any | None:
+    """Build the OTel ``Resource`` carrying ``service.name``, or ``None``."""
+    try:
+        from opentelemetry.sdk.resources import Resource
+    except ImportError:
+        return None
+    return Resource.create({"service.name": otel_service_name()})
+
+
+def _build_provider(provider_cls: Any, resource: Any | None, **extra: Any) -> Any:
+    """Instantiate an OTel provider with ``resource`` when available."""
+    if resource is None:
+        return provider_cls(**extra)
+    return provider_cls(resource=resource, **extra)
 
 
 def _build_tracer() -> Any:
     """Resolve the tracer, wiring the OTLP exporter when one is configured."""
+    global _tracer_provider
     from opentelemetry import trace
 
     endpoint = otlp_exporter_endpoint()
@@ -189,13 +238,153 @@ def _build_tracer() -> Any:
                 OTLPSpanExporter(endpoint=endpoint),
                 endpoint,
                 failure_result=failure_result,
+                signal_name="spans",
             )
-            provider = TracerProvider()
+            provider = _build_provider(TracerProvider, _build_otel_resource())
             batch_processor_cls: Any = trace_export.BatchSpanProcessor
             provider.add_span_processor(batch_processor_cls(exporter))
             trace.set_tracer_provider(provider)
+            _tracer_provider = provider
             logger.info("OTLP span export enabled -> %s", endpoint)
     return trace.get_tracer("3d-reconstruction.agent")
+
+
+def _build_histogram_views() -> list[Any]:
+    """Build explicit second-based histogram views for the OTel MeterProvider."""
+    try:
+        from opentelemetry.metrics import Histogram
+        from opentelemetry.sdk.metrics.view import ExplicitBucketHistogramAggregation, View
+    except ImportError:
+        return []
+    return [
+        View(
+            instrument_type=Histogram,
+            instrument_name=name,
+            aggregation=ExplicitBucketHistogramAggregation(boundaries=list(boundaries)),
+        )
+        for name, boundaries in HISTOGRAM_BUCKETS.items()
+    ]
+
+
+def configure_otlp_metrics() -> bool:
+    """Wire OTLP metrics export to the Collector when enabled and configured."""
+    global _meter_provider
+    endpoint = otlp_metrics_endpoint()
+    if not endpoint:
+        return False
+    if _meter_provider is not None:
+        return True
+    try:
+        import opentelemetry.sdk.metrics.export as metrics_export
+        from opentelemetry.exporter.otlp.proto.http.metric_exporter import (
+            OTLPMetricExporter,
+        )
+        from opentelemetry.sdk.metrics import MeterProvider
+    except ImportError:
+        logger.warning(
+            "OTLP metrics endpoint is set but opentelemetry-exporter-otlp is "
+            "not installed — metrics stay local"
+        )
+        return False
+    failure_result = getattr(
+        getattr(metrics_export, "MetricExportResult", None),
+        "FAILURE",
+        None,
+    )
+    exporter = _ResilientOtlpExporter(
+        OTLPMetricExporter(endpoint=endpoint),
+        endpoint,
+        failure_result=failure_result,
+        signal_name="metrics",
+    )
+    reader = metrics_export.PeriodicExportingMetricReader(
+        exporter,  # type: ignore[arg-type]
+        export_interval_millis=_OTEL_METRIC_EXPORT_INTERVAL_MILLIS,
+    )
+    views = _build_histogram_views()
+    provider_kwargs: dict[str, Any] = {"metric_readers": [reader]}
+    if views:
+        provider_kwargs["views"] = views
+    provider = _build_provider(
+        MeterProvider,
+        _build_otel_resource(),
+        **provider_kwargs,
+    )
+    _meter_provider = provider
+    meter = provider.get_meter("3d-reconstruction.agent")
+    set_otel_meter(meter)
+    register_process_metrics(meter)
+    logger.info("OTLP metrics export enabled -> %s", endpoint)
+    return True
+
+
+def configure_otlp_logging(root_logger: logging.Logger | None = None) -> bool:
+    """Wire OTLP log export to the Collector (routed to Loki) when configured."""
+    global _logger_provider, _otel_log_handler
+    endpoint = otlp_logs_endpoint()
+    if not endpoint:
+        return False
+    if _logger_provider is not None:
+        return True
+    try:
+        import opentelemetry.sdk._logs.export as logs_export
+        from opentelemetry.exporter.otlp.proto.http._log_exporter import (
+            OTLPLogExporter,
+        )
+        from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+    except ImportError:
+        logger.warning(
+            "OTLP logs endpoint is set but opentelemetry-exporter-otlp is "
+            "not installed — logs stay local"
+        )
+        return False
+    failure_result = getattr(
+        getattr(logs_export, "LogRecordExportResult", None),
+        "FAILURE",
+        None,
+    )
+    exporter = _ResilientOtlpExporter(
+        OTLPLogExporter(endpoint=endpoint),
+        endpoint,
+        failure_result=failure_result,
+        signal_name="logs",
+    )
+    provider = _build_provider(LoggerProvider, _build_otel_resource())
+    provider.add_log_record_processor(logs_export.BatchLogRecordProcessor(exporter))  # type: ignore[arg-type]
+    handler = LoggingHandler(level=logging.INFO, logger_provider=provider)
+    target_logger = logging.getLogger() if root_logger is None else root_logger
+    target_logger.addHandler(handler)
+    _logger_provider = provider
+    _otel_log_handler = handler
+    logger.info("OTLP log export enabled -> %s", endpoint)
+    return True
+
+
+def _shutdown_provider(provider: Any, label: str) -> None:
+    if provider is None:
+        return
+    try:
+        provider.shutdown()
+    except Exception as exc:
+        logger.warning("Shutting down OTel %s provider failed: %s", label, exc)
+
+
+def shutdown_observability(root_logger: logging.Logger | None = None) -> None:
+    """Flush and shut down OTel trace/metric/log providers and detach handler."""
+    global _tracer, _tracer_provider, _meter_provider, _logger_provider, _otel_log_handler
+    if _otel_log_handler is not None:
+        target_logger = logging.getLogger() if root_logger is None else root_logger
+        target_logger.removeHandler(_otel_log_handler)
+        _otel_log_handler.close()
+        _otel_log_handler = None
+    set_otel_meter(None)
+    _shutdown_provider(_logger_provider, "log")
+    _shutdown_provider(_meter_provider, "metric")
+    _shutdown_provider(_tracer_provider, "trace")
+    _logger_provider = None
+    _meter_provider = None
+    _tracer_provider = None
+    _tracer = None
 
 
 def _get_tracer() -> Any:
@@ -214,11 +403,12 @@ def _get_tracer() -> Any:
 
 
 def _trace_payload_text(payload: dict[str, Any]) -> tuple[str, bool]:
-    """Return a bounded JSON preview suitable for one OTel attribute."""
+    """Return a bounded, PII-scrubbed JSON preview suitable for one OTel attribute."""
     try:
         encoded = json.dumps(payload, ensure_ascii=False, default=str, separators=(",", ":"))
     except (TypeError, ValueError):
         encoded = repr(payload)
+    encoded = scrub_pii(encoded)
     truncated = len(encoded) > _TRACE_ATTRIBUTE_LIMIT
     if truncated:
         encoded = encoded[:_TRACE_ATTRIBUTE_LIMIT] + "... [truncated]"
@@ -230,15 +420,42 @@ def _set_trace_payload_attributes(
     namespace: str,
     payload: dict[str, Any],
 ) -> None:
-    """Attach a readable payload plus searchable scalar fields to an OTel span."""
+    """Attach a readable, scrubbed payload plus scalar fields to an OTel span."""
     if trace_span is None or not hasattr(trace_span, "set_attribute"):
+        return
+    if not trace_payloads_enabled():
         return
     encoded, truncated = _trace_payload_text(payload)
     trace_span.set_attribute(f"{namespace}.json", encoded)
     trace_span.set_attribute(f"{namespace}.truncated", truncated)
     for key, value in payload.items():
-        if isinstance(value, (str, bool, int, float)):
+        if isinstance(value, str):
+            trace_span.set_attribute(f"{namespace}.{key}", scrub_pii(value))
+        elif isinstance(value, (bool, int, float)):
             trace_span.set_attribute(f"{namespace}.{key}", value)
+
+
+def _mark_span_error_if_needed(
+    trace_span: Any,
+    outcome: str,
+    run_outputs: dict[str, Any],
+) -> None:
+    """Flag the OTel span as ERROR on raised exceptions or dict-shaped errors."""
+    if trace_span is None or not hasattr(trace_span, "set_status"):
+        return
+    is_error = (
+        outcome == "error"
+        or run_outputs.get("success") is False
+        or "error" in run_outputs
+    )
+    if not is_error:
+        return
+    try:
+        from opentelemetry.trace import Status, StatusCode
+    except ImportError:
+        return
+    reason = str(run_outputs.get("error") or ("error" if outcome == "success" else outcome))
+    trace_span.set_status(Status(StatusCode.ERROR, scrub_pii(reason)[:256]))
 
 
 @contextmanager
@@ -292,6 +509,7 @@ def span(
         if metrics:
             metrics["requests"].labels(name, outcome).inc()
             metrics["latency"].labels(name).observe(elapsed)
+        record_otel_span_outcome(name, outcome, elapsed)
         outputs = context.get("outputs", {})
         if not isinstance(outputs, dict):
             outputs = {"value": outputs}
@@ -300,6 +518,7 @@ def span(
         run_outputs.setdefault("duration_ms", round(elapsed * 1000))
         if trace_span is not None and trace_inputs is not None:
             _set_trace_payload_attributes(trace_span, "agent.node.output", run_outputs)
+        _mark_span_error_if_needed(trace_span, outcome, run_outputs)
         if trace_cm:
             trace_cm.__exit__(type(error) if error else None, error,
                               error.__traceback__ if error else None)

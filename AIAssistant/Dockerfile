@@ -50,15 +50,36 @@ FROM python:3.11-slim@sha256:07d4824036af339fa1b6ef769cc99d9c10a141769538b52b3b5
 
 WORKDIR /app
 
-# The digest above already carries apt 3.0.4. Debian published the zlib fix
-# after that image was assembled, so upgrade the three scanner-visible OS
-# packages and assert their minimum fixed versions before deleting apt state.
+# The digest above already carries apt 3.0.4. Debian published fixes for
+# zlib, glibc, openssl, zstd and shadow after that image was assembled, so
+# upgrade the scanner-visible OS packages and assert their minimum fixed
+# versions before deleting apt state.
 RUN apt-get update \
     && apt-get install --no-install-recommends --only-upgrade -y \
         apt libapt-pkg7.0 zlib1g \
+        libc-bin libc6 \
+        libssl3t64 openssl openssl-provider-legacy \
+        libzstd1 \
+        login.defs passwd \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' apt)" ge 3.0.4 \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" \
         ge 1:1.3.dfsg+really1.3.1-1+deb13u1 \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc-bin)" \
+        ge 2.41-12+deb13u6 \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" \
+        ge 2.41-12+deb13u6 \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libssl3t64)" \
+        ge 3.5.10-1~deb13u1 \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' openssl)" \
+        ge 3.5.10-1~deb13u1 \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' openssl-provider-legacy)" \
+        ge 3.5.10-1~deb13u1 \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" \
+        ge 1.5.7+dfsg-1+deb13u1 \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' login.defs)" \
+        ge 1:4.17.5-0+deb13u1 \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' passwd)" \
+        ge 1:4.17.5-0+deb13u1 \
     && rm -rf /var/lib/apt/lists/*
 
 # The base image's setuptools 79.0.1 vendors jaraco.context 5.3.0 and wheel

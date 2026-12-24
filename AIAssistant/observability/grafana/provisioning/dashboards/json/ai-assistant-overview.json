@@ -1,0 +1,755 @@
+{
+  "uid": "ai-assistant-overview",
+  "title": "AI Assistant — Observability (PromQL + LogQL + Traces)",
+  "tags": ["ai-assistant", "opentelemetry", "prometheus", "loki", "jaeger"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 3,
+  "refresh": "15s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "editable": true,
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "label": "Service",
+        "type": "custom",
+        "query": "ai-assistant,.*",
+        "current": {
+          "text": "ai-assistant",
+          "value": "ai-assistant"
+        },
+        "options": [
+          {"text": "ai-assistant", "value": "ai-assistant", "selected": true},
+          {"text": "All", "value": ".*", "selected": false}
+        ]
+      },
+      {
+        "name": "search",
+        "label": "Log Filter (regex)",
+        "type": "textbox",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "query": ""
+      },
+      {
+        "name": "level",
+        "label": "Log Level",
+        "type": "custom",
+        "query": ".*,INFO,WARNING,ERROR,CRITICAL",
+        "current": {
+          "text": "All",
+          "value": ".*"
+        },
+        "options": [
+          {"text": "All", "value": ".*", "selected": true},
+          {"text": "INFO", "value": "INFO", "selected": false},
+          {"text": "WARNING", "value": "WARNING", "selected": false},
+          {"text": "ERROR", "value": "ERROR", "selected": false},
+          {"text": "CRITICAL", "value": "CRITICAL", "selected": false}
+        ]
+      },
+      {
+        "name": "trace_id",
+        "label": "Trace ID (regex)",
+        "type": "textbox",
+        "current": {
+          "text": ".*",
+          "value": ".*"
+        },
+        "query": ".*"
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "KPI Overview (PromQL)",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 0}
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "HTTP Request Rate",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 4, "w": 4, "x": 0, "y": 1},
+      "fieldConfig": {"defaults": {"unit": "reqps", "decimals": 2}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(agent_http_requests_total{service_name=~\"$service\"}[5m])) or vector(0)",
+          "legendFormat": "req/s"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "HTTP In-Flight",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 4, "w": 4, "x": 4, "y": 1},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "orange", "value": 8},
+              {"color": "red", "value": 16}
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(agent_http_in_flight_requests{service_name=~\"$service\"}) or vector(0)",
+          "legendFormat": "in-flight"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "HTTP p95 Latency",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 4, "w": 4, "x": 8, "y": 1},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "orange", "value": 2},
+              {"color": "red", "value": 10}
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(agent_http_request_duration_seconds_bucket{service_name=~\"$service\"}[5m]))) or vector(0)",
+          "legendFormat": "p95"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "5xx Error Ratio",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 4, "w": 4, "x": 12, "y": 1},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "orange", "value": 0.005},
+              {"color": "red", "value": 0.01}
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(rate(agent_http_requests_total{service_name=~\"$service\",status=~\"5..\"}[5m])) / clamp_min(sum(rate(agent_http_requests_total{service_name=~\"$service\"}[5m])), 1e-9)) or vector(0)",
+          "legendFormat": "5xx ratio"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "LLM p95 Latency",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 4, "w": 4, "x": 16, "y": 1},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "orange", "value": 15},
+              {"color": "red", "value": 30}
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(agent_llm_request_duration_seconds_bucket{service_name=~\"$service\"}[5m]))) or vector(0)",
+          "legendFormat": "llm p95"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "503 / Throttled Rate",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 4, "w": 4, "x": 20, "y": 1},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "orange", "value": 0.05},
+              {"color": "red", "value": 0.2}
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(rate(agent_http_requests_total{service_name=~\"$service\",status=\"503\"}[5m])) or vector(0)) + (sum(rate(agent_http_throttled_total{service_name=~\"$service\"}[5m])) or vector(0))",
+          "legendFormat": "overload/s"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "row",
+      "title": "HTTP & Agent Traffic / Latency (PromQL)",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 5}
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "HTTP Requests by Method & Status",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 7, "w": 12, "x": 0, "y": 6},
+      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (method, status) (rate(agent_http_requests_total{service_name=~\"$service\"}[5m]))",
+          "legendFormat": "{{method}} {{status}}"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "HTTP Latency by Route (p50 / p95 / p99)",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 7, "w": 12, "x": 12, "y": 6},
+      "fieldConfig": {"defaults": {"unit": "s"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.50, sum by (le, route) (rate(agent_http_request_duration_seconds_bucket{service_name=~\"$service\"}[5m])))",
+          "legendFormat": "p50 {{route}}"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, route) (rate(agent_http_request_duration_seconds_bucket{service_name=~\"$service\"}[5m])))",
+          "legendFormat": "p95 {{route}}"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.99, sum by (le, route) (rate(agent_http_request_duration_seconds_bucket{service_name=~\"$service\"}[5m])))",
+          "legendFormat": "p99 {{route}}"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Agent Node Outcomes (agent_requests_total)",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 7, "w": 12, "x": 0, "y": 13},
+      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (endpoint, status) (rate(agent_requests_total{service_name=~\"$service\"}[5m]))",
+          "legendFormat": "{{endpoint}} ({{status}})"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Agent Node p95 Latency (agent_request_duration_seconds)",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 7, "w": 12, "x": 12, "y": 13},
+      "fieldConfig": {"defaults": {"unit": "s"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, endpoint) (rate(agent_request_duration_seconds_bucket{service_name=~\"$service\"}[5m])))",
+          "legendFormat": "p95 {{endpoint}}"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "row",
+      "title": "LLM Inference & Tokens (PromQL)",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 20}
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "LLM Calls by Mode & Outcome",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 7, "w": 8, "x": 0, "y": 21},
+      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (mode, outcome) (rate(agent_llm_requests_total{service_name=~\"$service\"}[5m]))",
+          "legendFormat": "{{mode}} ({{outcome}})"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "LLM p95 Latency & TTFT",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 7, "w": 8, "x": 8, "y": 21},
+      "fieldConfig": {"defaults": {"unit": "s"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, mode) (rate(agent_llm_request_duration_seconds_bucket{service_name=~\"$service\"}[5m])))",
+          "legendFormat": "p95 {{mode}}"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, mode) (rate(agent_llm_ttft_seconds_bucket{service_name=~\"$service\"}[5m])))",
+          "legendFormat": "ttft p95 {{mode}}"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Token Rate (tokens/s)",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 7, "w": 4, "x": 16, "y": 21},
+      "fieldConfig": {"defaults": {"unit": "short"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (type) (rate(agent_tokens_total{service_name=~\"$service\"}[5m]))",
+          "legendFormat": "{{type}}"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "type": "stat",
+      "title": "Tokens in Range",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 7, "w": 4, "x": 20, "y": 21},
+      "fieldConfig": {"defaults": {"unit": "short", "decimals": 0}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (type) (increase(agent_tokens_total{service_name=~\"$service\"}[$__range]))",
+          "legendFormat": "{{type}}"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "row",
+      "title": "Tools, Safety & Governance (PromQL)",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 28}
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Tool Call Rate by Outcome",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 7, "w": 8, "x": 0, "y": 29},
+      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (tool, outcome) (rate(agent_tool_calls_total{service_name=~\"$service\"}[5m]))",
+          "legendFormat": "{{tool}} ({{outcome}})"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Tool p95 Duration",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 7, "w": 8, "x": 8, "y": 29},
+      "fieldConfig": {"defaults": {"unit": "s"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, tool) (rate(agent_tool_duration_seconds_bucket{service_name=~\"$service\"}[5m])))",
+          "legendFormat": "p95 {{tool}}"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Schema Errors & Step Guard",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 7, "w": 8, "x": 16, "y": 29},
+      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (tool) (rate(agent_schema_errors_total{service_name=~\"$service\"}[5m]))",
+          "legendFormat": "schema {{tool}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (outcome) (rate(agent_step_action_guard_total{service_name=~\"$service\"}[5m]))",
+          "legendFormat": "guard {{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Approval Decisions",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 6, "w": 12, "x": 0, "y": 36},
+      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (outcome) (rate(agent_approval_decisions_total{service_name=~\"$service\"}[5m]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Cancel Recovery p95 (s)",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 6, "w": 12, "x": 12, "y": 36},
+      "fieldConfig": {"defaults": {"unit": "s"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(agent_recovery_seconds_bucket{service_name=~\"$service\"}[5m])))",
+          "legendFormat": "recovery p95"
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "type": "row",
+      "title": "Runtime & OTel Pipeline Health (PromQL)",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 42}
+    },
+    {
+      "id": 25,
+      "type": "timeseries",
+      "title": "AI Assistant Process Memory (RSS)",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 7, "w": 6, "x": 0, "y": 43},
+      "fieldConfig": {"defaults": {"unit": "bytes"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "agent_process_resident_memory_bytes{service_name=~\"$service\"}",
+          "legendFormat": "RSS {{service_name}}"
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "type": "timeseries",
+      "title": "AI Assistant CPU Rate (cores)",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 7, "w": 6, "x": 6, "y": 43},
+      "fieldConfig": {"defaults": {"unit": "short"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(agent_process_cpu_seconds_total{service_name=~\"$service\"}[5m])",
+          "legendFormat": "cpu {{service_name}}"
+        }
+      ]
+    },
+    {
+      "id": 27,
+      "type": "timeseries",
+      "title": "OTel Collector Export Failures & Refusals",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 7, "w": 6, "x": 12, "y": 43},
+      "fieldConfig": {"defaults": {"unit": "short"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(otelcol_exporter_send_failed_spans[5m]))",
+          "legendFormat": "failed spans/s"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(otelcol_exporter_send_failed_metric_points[5m]))",
+          "legendFormat": "failed metrics/s"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(otelcol_exporter_send_failed_log_records[5m]))",
+          "legendFormat": "failed logs/s"
+        },
+        {
+          "refId": "D",
+          "expr": "sum(rate(otelcol_receiver_refused_spans[5m]) + rate(otelcol_receiver_refused_metric_points[5m]) + rate(otelcol_receiver_refused_log_records[5m]))",
+          "legendFormat": "refused/s"
+        }
+      ]
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
+      "title": "OTel Collector Queue Utilization",
+      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
+      "gridPos": {"h": 7, "w": 6, "x": 18, "y": 43},
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "otelcol_exporter_queue_size / clamp_min(otelcol_exporter_queue_capacity, 1)",
+          "legendFormat": "{{exporter}}"
+        }
+      ]
+    },
+    {
+      "id": 29,
+      "type": "row",
+      "title": "Logs — Structured OTLP Stream (LogQL)",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 50}
+    },
+    {
+      "id": 34,
+      "type": "stat",
+      "title": "ERROR / CRITICAL Logs",
+      "datasource": {"type": "loki", "uid": "loki-ds"},
+      "gridPos": {"h": 4, "w": 4, "x": 0, "y": 51},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "orange", "value": 1},
+              {"color": "red", "value": 10}
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({service_name=~\"$service\"} | severity_text=~\"ERROR|CRITICAL\" |~ \"$search\" [$__range])) or vector(0)",
+          "legendFormat": "errors"
+        }
+      ]
+    },
+    {
+      "id": 35,
+      "type": "stat",
+      "title": "WARNING Logs",
+      "datasource": {"type": "loki", "uid": "loki-ds"},
+      "gridPos": {"h": 4, "w": 4, "x": 4, "y": 51},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "orange", "value": 5},
+              {"color": "red", "value": 50}
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({service_name=~\"$service\"} | severity_text=\"WARNING\" |~ \"$search\" [$__range])) or vector(0)",
+          "legendFormat": "warnings"
+        }
+      ]
+    },
+    {
+      "id": 36,
+      "type": "stat",
+      "title": "Error Log Ratio",
+      "datasource": {"type": "loki", "uid": "loki-ds"},
+      "gridPos": {"h": 4, "w": 4, "x": 8, "y": 51},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "orange", "value": 0.01},
+              {"color": "red", "value": 0.05}
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((sum(count_over_time({service_name=~\"$service\"} | severity_text=~\"ERROR|CRITICAL\" [$__range])) or vector(0)) / (sum(count_over_time({service_name=~\"$service\"} [$__range])) > 0)) or vector(0)",
+          "legendFormat": "error ratio"
+        }
+      ]
+    },
+    {
+      "id": 37,
+      "type": "timeseries",
+      "title": "Top Warning/Error Loggers",
+      "datasource": {"type": "loki", "uid": "loki-ds"},
+      "gridPos": {"h": 10, "w": 12, "x": 12, "y": 51},
+      "fieldConfig": {"defaults": {"unit": "short"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(5, sum by (scope_name) (count_over_time({service_name=~\"$service\"} | severity_text=~\"WARNING|ERROR|CRITICAL\" [$__auto])))",
+          "legendFormat": "{{scope_name}}"
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "type": "timeseries",
+      "title": "Log Volume by Level (LogQL)",
+      "datasource": {"type": "loki", "uid": "loki-ds"},
+      "gridPos": {"h": 6, "w": 12, "x": 0, "y": 55},
+      "fieldConfig": {"defaults": {"unit": "short"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (severity_text) (count_over_time({service_name=~\"$service\"} | severity_text=~\"$level\" | trace_id=~\"$trace_id\" |~ \"$search\" [$__auto]))",
+          "legendFormat": "{{severity_text}}"
+        }
+      ]
+    },
+    {
+      "id": 31,
+      "type": "logs",
+      "title": "Application Logs (click TraceID to jump to Jaeger)",
+      "datasource": {"type": "loki", "uid": "loki-ds"},
+      "gridPos": {"h": 11, "w": 24, "x": 0, "y": 61},
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service_name=~\"$service\"} | severity_text=~\"$level\" | trace_id=~\"$trace_id\" |~ \"$search\""
+        }
+      ]
+    },
+    {
+      "id": 32,
+      "type": "row",
+      "title": "Traces — Distributed Tracing (Jaeger)",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 72}
+    },
+    {
+      "id": 33,
+      "type": "table",
+      "title": "Recent Traces (Jaeger Search)",
+      "datasource": {"type": "jaeger", "uid": "jaeger-ds"},
+      "gridPos": {"h": 9, "w": 24, "x": 0, "y": 73},
+      "options": {
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "search",
+          "service": "$service",
+          "limit": 25
+        }
+      ]
+    },
+    {
+      "id": 38,
+      "type": "table",
+      "title": "Slow Traces (> 2s)",
+      "datasource": {"type": "jaeger", "uid": "jaeger-ds"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 82},
+      "options": {
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "search",
+          "service": "$service",
+          "minDuration": "2s",
+          "limit": 20
+        }
+      ]
+    },
+    {
+      "id": 39,
+      "type": "table",
+      "title": "Error Traces (error=true)",
+      "datasource": {"type": "jaeger", "uid": "jaeger-ds"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 82},
+      "options": {
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "search",
+          "service": "$service",
+          "tags": "error=true",
+          "limit": 20
+        }
+      ]
+    }
+  ]
+}

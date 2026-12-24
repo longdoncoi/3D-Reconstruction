@@ -348,6 +348,43 @@ class HttpMetricsMiddlewareTests(unittest.TestCase):
             asyncio.run(app({"type": "http", "method": "GET"}, _receive, _send))
         record.assert_called_once_with("GET", 503)
 
+    def test_http_middleware_tracks_in_flight_and_bounded_route_duration(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import call, patch
+
+        from ai_assistant.bootstrap.app_factory import HttpMetricsMiddleware
+
+        async def ok_app(scope, _receive, send) -> None:
+            scope["route"] = SimpleNamespace(path="/v1/agent/run")
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b""})
+
+        app = HttpMetricsMiddleware(ok_app)
+        with (
+            patch("ai_assistant.bootstrap.app_factory.record_http_request"),
+            patch("ai_assistant.bootstrap.app_factory.track_http_in_flight") as inflight,
+            patch("ai_assistant.bootstrap.app_factory.record_http_duration") as duration,
+        ):
+            asyncio.run(app({"type": "http", "method": "POST"}, _receive, _send))
+
+        self.assertEqual(inflight.call_args_list, [call(1), call(-1)])
+        duration.assert_called_once()
+        method, route, elapsed = duration.call_args.args
+        self.assertEqual((method, route), ("POST", "/v1/agent/run"))
+        self.assertGreaterEqual(elapsed, 0.0)
+
+        async def unmatched_app(_scope, _receive, send) -> None:
+            await send({"type": "http.response.start", "status": 404, "headers": []})
+
+        unmatched = HttpMetricsMiddleware(unmatched_app)
+        with (
+            patch("ai_assistant.bootstrap.app_factory.record_http_request"),
+            patch("ai_assistant.bootstrap.app_factory.track_http_in_flight"),
+            patch("ai_assistant.bootstrap.app_factory.record_http_duration") as duration,
+        ):
+            asyncio.run(unmatched({"type": "http", "method": "GET"}, _receive, _send))
+        self.assertEqual(duration.call_args.args[1], "unmatched")
+
     def test_non_http_scope_passes_through_without_a_metric(self) -> None:
         from unittest.mock import patch
 

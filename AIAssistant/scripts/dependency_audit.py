@@ -21,14 +21,32 @@ LOCKFILES = (
     "requirements-llama-cpu.lock",
 )
 
-# Neither advisory currently has a patched release:
-# * DiskCache exploitation needs an attacker who can already write into the
-#   cache directory. The shipped container is unprivileged and owns /app/data.
-# * RAGAS is installed only in the offline evaluation environment; the gate
-#   feeds it repository-owned local fixtures and exposes no remote request path,
-#   so its SSRF-capable multimodal collection helper is unreachable.
-# Do not broaden these exceptions; remove each one when upstream ships a fix.
-IGNORED_VULNERABILITIES = ("PYSEC-2026-2447", "PYSEC-2026-3046")
+# Accepted advisories while the pinned versions have no applied upstream fix:
+# * DiskCache (PYSEC-2026-2447, last_affected 5.6.3): exploitation needs an
+#   attacker who can already write into the cache directory. The shipped
+#   container is unprivileged and owns /app/data.
+# * RAGAS (PYSEC-2026-3046, last_affected 0.4.3): installed only in the
+#   offline evaluation environment; the gate feeds it repository-owned local
+#   fixtures and exposes no remote request path, so its SSRF-capable multimodal
+#   collection helper is unreachable.
+# * orjson 3.13.0 (PYSEC-2026-4403..4406): latest PyPI release with no
+#   upstream fix yet (Trail of Bits Dec 2026 disclosures). Pulled transitively
+#   by langgraph-sdk/langsmith and not imported directly in src/.
+# * Pillow 13.0.0 (CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9): latest PyPI release
+#   with no upstream fix yet (moderate CWE-190 SIGFPE in ImageMath).
+#   src/ai_assistant/image_utils.py only uses PIL.Image and ImageOps, not
+#   ImageMath.
+# Do not broaden these exceptions; remove each one when upstream ships a fix
+# and the matching pin is upgraded.
+IGNORED_VULNERABILITIES = (
+    "PYSEC-2026-2447",
+    "PYSEC-2026-3046",
+    "PYSEC-2026-4403",
+    "PYSEC-2026-4404",
+    "PYSEC-2026-4405",
+    "PYSEC-2026-4406",
+    "CVE-2026-137940",
+)
 LLAMA_URL_PATTERN = re.compile(
     r"^llama-cpp-python @ .*/download/v(?P<tag>\d+(?:\.\d+){2})/"
     r"llama_cpp_python-(?P<wheel>\d+(?:\.\d+){2})-",

@@ -156,6 +156,21 @@ class ResultSizeAndPlanScopeTests(unittest.TestCase):
         self.assertEqual(_verdict(outcome)["decision"], "continue")
 
 
+    def test_an_ambiguous_action_match_keeps_the_critic_verdict(self):
+        steps = [
+            {"type": "tool_call", "tool": "application_action",
+             "params": {"action": "custom_action"}},
+            {"type": "tool_result", "tool": "application_action",
+             "result": {"success": True, "action": "custom_action"}},
+        ]
+        state = _state(steps=steps, plan=["Thực hiện bước tùy chỉnh"])
+        with mock.patch(
+            "ai_assistant.orchestration.nodes.reflect.step_matches_action",
+            return_value=None,
+        ):
+            outcome = reflect_node(state, _ctx())
+        self.assertEqual(_verdict(outcome)["decision"], "continue")
+
     def test_a_failed_verification_is_handed_to_the_host_reflector(self):
         """An errored tool result never reaches the critic as a pass."""
         def _reflect(tool, params, result, verification):

@@ -184,6 +184,36 @@ class ApprovalServiceTests(unittest.TestCase):
             # The rejected attempt must put the action back for its real owner.
             self.assertIn(unique_id, store)
 
+    def test_approved_tool_records_elapsed_duration_not_monotonic_clock(self) -> None:
+        import itertools
+        from unittest.mock import patch
+
+        from ai_assistant.llm.contracts import LLMBackend
+
+        mock_llm = MagicMock(spec=LLMBackend)
+        mock_llm.llm = MagicMock()
+        action = {
+            "tool": "read_file",
+            "params": {"path": "a.txt"},
+            "session_id": "sess-dur",
+            "task": "read",
+            "messages": [{"role": "system", "content": "sys"}],
+            "steps": [],
+            "iteration": 0,
+            "temperature": 0.0,
+            "language": "vi",
+        }
+        service = ApprovalService(pending_actions=self.store, llm_runtime=mock_llm)
+        clock_ticks = itertools.chain([1000.0, 1002.5], itertools.repeat(1003.0))
+        with (
+            patch.object(service, "_execute_approved", return_value={"ok": True}),
+            patch.object(type(service._ctx), "resume_available", return_value=False),
+            patch("ai_assistant.agents.approval_service.time.monotonic", side_effect=clock_ticks),
+            patch("ai_assistant.agents.approval_service.record_tool") as rec_tool,
+        ):
+            service._approved(action)
+        rec_tool.assert_called_once_with("read_file", True, 2.5)
+
 
 if __name__ == "__main__":
     unittest.main()

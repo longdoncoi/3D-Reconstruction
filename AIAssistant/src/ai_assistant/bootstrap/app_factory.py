@@ -1,6 +1,7 @@
 """FastAPI composition boundary for the platform."""
 from __future__ import annotations
 
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
@@ -17,7 +18,11 @@ from ..domain.errors import (
     ServiceUnavailableError,
     UnprocessableRequestError,
 )
-from ..observability.metrics import record_http_request
+from ..observability.metrics import (
+    record_http_duration,
+    record_http_request,
+    track_http_in_flight,
+)
 from ..observability.tracing import attach_inbound_traceparent
 from ..settings import ArchitectureSettings, max_request_bytes, rate_limit_per_minute
 
@@ -111,8 +116,15 @@ class BodySizeLimitMiddleware:
         await self._app(scope, guarded_receive, send)
 
 
+def _route_template(scope: dict[str, object]) -> str:
+    """Return the matched Starlette route template with bounded cardinality."""
+    route = scope.get("route")
+    path = getattr(route, "path", None)
+    return path if isinstance(path, str) and path else "unmatched"
+
+
 class HttpMetricsMiddleware:
-    """Record the response status emitted by every HTTP request.
+    """Record status, latency, and in-flight count for every HTTP request.
 
     The graph-span counter records semantic ``success``/``error`` outcomes;
     this transport counter owns real HTTP codes so 429/503/5xx alerts do not
@@ -127,15 +139,23 @@ class HttpMetricsMiddleware:
             await self._app(scope, receive, send)
             return
 
+        method = str(scope.get("method", "UNKNOWN"))
+        started = time.monotonic()
+        track_http_in_flight(1)
+
         async def measured_send(message: dict[str, Any]) -> None:
             if message.get("type") == "http.response.start":
                 record_http_request(
-                    str(scope.get("method", "UNKNOWN")),
+                    method,
                     int(message["status"]),
                 )
             await send(message)
 
-        await self._app(scope, receive, measured_send)
+        try:
+            await self._app(scope, receive, measured_send)
+        finally:
+            track_http_in_flight(-1)
+            record_http_duration(method, _route_template(scope), time.monotonic() - started)
 
 
 def _register_domain_error_handlers(app: FastAPI) -> None:

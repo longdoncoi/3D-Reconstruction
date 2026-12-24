@@ -1,0 +1,31 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  # Primary metrics pipeline: ai-assistant --OTLP--> otel-collector --Prom--> Prometheus
+  - job_name: otel-collector-metrics
+    static_configs:
+      - targets: ["otel-collector:8889"]
+
+  # Self-monitoring for OpenTelemetry Collector health and pipeline counters
+  - job_name: otel-collector-self
+    static_configs:
+      - targets: ["otel-collector:8888"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Optional direct pull scrape of ai-assistant's guarded /metrics endpoint.
+  # Uncomment only after mounting a read-only secret file containing AI_ADMIN_TOKEN
+  # at /etc/prometheus/secrets/ai_admin_token (never commit the token).
+  # - job_name: ai-assistant-direct
+  #   metrics_path: /metrics
+  #   authorization:
+  #     credentials_file: /etc/prometheus/secrets/ai_admin_token
+  #   static_configs:
+  #     - targets: ["ai-assistant:8080"]

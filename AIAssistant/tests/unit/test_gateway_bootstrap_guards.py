@@ -240,6 +240,83 @@ class BootstrapContainerTests(unittest.TestCase):
             finally:
                 container.tasks.close()
 
+    def test_build_container_migrates_legacy_task_db_and_sidecars(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            legacy_db = root / "tasks.sqlite"
+            legacy_db.write_bytes(b"")
+            (root / "tasks.sqlite-wal").write_bytes(b"wal")
+            (root / "tasks.sqlite-shm").write_bytes(b"shm")
+            settings = SimpleNamespace(
+                allowed_plugins=frozenset(),
+                data_dir=root,
+                agent_capabilities=frozenset({"chat"}),
+                max_concurrent_tasks=2,
+            )
+            with patch(
+                "ai_assistant.bootstrap.container.ArchitectureSettings.load",
+                return_value=settings,
+            ):
+                container = build_container(root, [], {}, MagicMock())
+            try:
+                self.assertFalse(legacy_db.exists())
+                self.assertFalse((root / "tasks.sqlite-wal").exists())
+                self.assertFalse((root / "tasks.sqlite-shm").exists())
+                self.assertTrue((root / "Cache" / "tasks.sqlite").exists())
+                self.assertEqual(container.tasks._store._path, root / "Cache" / "tasks.sqlite")
+            finally:
+                container.tasks.close()
+
+            # Also cover the case where legacy tasks.sqlite has no WAL/SHM sidecars.
+            with tempfile.TemporaryDirectory() as plain_dir:
+                plain_root = Path(plain_dir)
+                plain_legacy = plain_root / "tasks.sqlite"
+                plain_legacy.write_bytes(b"")
+                plain_settings = SimpleNamespace(
+                    allowed_plugins=frozenset(),
+                    data_dir=plain_root,
+                    agent_capabilities=frozenset({"chat"}),
+                    max_concurrent_tasks=2,
+                )
+                with patch(
+                    "ai_assistant.bootstrap.container.ArchitectureSettings.load",
+                    return_value=plain_settings,
+                ):
+                    plain_container = build_container(plain_root, [], {}, MagicMock())
+                try:
+                    self.assertFalse(plain_legacy.exists())
+                    self.assertEqual(
+                        plain_container.tasks._store._path,
+                        plain_root / "Cache" / "tasks.sqlite",
+                    )
+                finally:
+                    plain_container.tasks.close()
+
+    def test_build_container_keeps_legacy_task_db_when_move_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            legacy_db = root / "tasks.sqlite"
+            legacy_db.write_bytes(b"")
+            settings = SimpleNamespace(
+                allowed_plugins=frozenset(),
+                data_dir=root,
+                agent_capabilities=frozenset({"chat"}),
+                max_concurrent_tasks=2,
+            )
+            with (
+                patch(
+                    "ai_assistant.bootstrap.container.ArchitectureSettings.load",
+                    return_value=settings,
+                ),
+                patch("shutil.move", side_effect=OSError("locked")),
+            ):
+                container = build_container(root, [], {}, MagicMock())
+            try:
+                self.assertTrue(legacy_db.exists())
+                self.assertEqual(container.tasks._store._path, legacy_db)
+            finally:
+                container.tasks.close()
+
 
 if __name__ == "__main__":
     unittest.main()

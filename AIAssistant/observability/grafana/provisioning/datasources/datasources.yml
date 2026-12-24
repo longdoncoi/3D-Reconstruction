@@ -1,0 +1,73 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: prometheus-ds
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      httpMethod: POST
+      timeInterval: 15s
+      manageAlerts: true
+      exemplarTraceIdDestinations:
+        - datasourceUid: jaeger-ds
+          name: trace_id
+
+  - name: Loki
+    type: loki
+    uid: loki-ds
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      maxLines: 1000
+      derivedFields:
+        - name: TraceID (structured)
+          matcherType: label
+          matcherRegex: trace_id
+          datasourceUid: jaeger-ds
+          url: '$${__value.raw}'
+          urlDisplayLabel: View Trace in Jaeger
+        - name: TraceID (text)
+          matcherType: regex
+          matcherRegex: 'trace_id=([0-9a-fA-F]{32})'
+          datasourceUid: jaeger-ds
+          url: '$${__value.raw}'
+          urlDisplayLabel: View Trace in Jaeger
+
+  - name: Jaeger
+    type: jaeger
+    uid: jaeger-ds
+    access: proxy
+    url: http://jaeger:16686
+    editable: false
+    jsonData:
+      nodeGraph:
+        enabled: true
+      tracesToLogsV2:
+        datasourceUid: loki-ds
+        spanStartTimeShift: '-5m'
+        spanEndTimeShift: '5m'
+        tags:
+          - key: service.name
+            value: service_name
+        filterByTraceID: true
+        filterBySpanID: false
+        customQuery: false
+      tracesToMetrics:
+        datasourceUid: prometheus-ds
+        spanStartTimeShift: '-5m'
+        spanEndTimeShift: '5m'
+        tags:
+          - key: service.name
+            value: service_name
+        queries:
+          - name: HTTP Request Rate
+            query: 'sum(rate(agent_http_requests_total{$${__tags}}[5m]))'
+          - name: HTTP 5xx Rate
+            query: 'sum(rate(agent_http_requests_total{$${__tags},status=~"5.."}[5m]))'
+          - name: Node p95 Latency (s)
+            query: 'histogram_quantile(0.95, sum by (le, endpoint) (rate(agent_request_duration_seconds_bucket{$${__tags}}[5m])))'

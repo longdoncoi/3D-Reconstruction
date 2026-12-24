@@ -15,6 +15,7 @@ from collections.abc import Callable
 from typing import Any, cast
 
 from ai_assistant.domain.governance import scrub_pii
+from ai_assistant.observability import record_llm_request, record_llm_ttft, record_token_usage
 from ai_assistant.ports import LLMBackend, LLMRuntime
 from ai_assistant.settings import load_agent_runtime_settings
 from ai_assistant.tools.aliases import TOOL_NAME_ALIASES, canonical_tool_name
@@ -192,6 +193,8 @@ def constrained_completion(messages: list[dict[str, Any]], max_tokens: int, temp
                            record_token_usage_fn: Callable[[int, int], None]) -> str:
     """Generate exactly one final/tool JSON envelope."""
     remote_backend = _remote_leg_allowed(backend_mode_fn)
+    llm_started = time.monotonic()
+    llm_ok = False
     try:
         if remote_backend:
             response = openai_compatible_fn(
@@ -199,6 +202,7 @@ def constrained_completion(messages: list[dict[str, Any]], max_tokens: int, temp
                 tools=openai_tools, tool_choice="auto",
                 response_format={"type": "json_object"},
             )
+            llm_ok = True
             return _record_and_decode_content(response, record_token_usage_fn, "remote")
 
         # Local llama.cpp path. Serialization lives in the backend (it owns
@@ -216,10 +220,13 @@ def constrained_completion(messages: list[dict[str, Any]], max_tokens: int, temp
 
         backend = cast(LLMBackend, llm_runtime.llm)
         response = backend.generate(**kwargs)
+        llm_ok = True
 
     except Exception as error:
         msg = f"Constrained tool decoding failed: {error}"
         raise RuntimeError(msg) from error
+    finally:
+        record_llm_request("constrained", llm_ok, time.monotonic() - llm_started)
 
     content = _record_and_decode_content(response, record_token_usage_fn, "")
 
@@ -318,6 +325,16 @@ class _VisibleTextFilter:
         return tail
 
 
+def _visible_stream_delta(chunk: Any, text_filter: _VisibleTextFilter) -> str:
+    """Extract and filter visible text from one llama.cpp stream chunk."""
+    choices = chunk.get("choices", []) if isinstance(chunk, dict) else []
+    choice = choices[0] if choices else {}
+    delta = choice.get("delta", {}).get("content") or choice.get("text", "")
+    if not isinstance(delta, str) or not delta:
+        return ""
+    return text_filter.feed(delta)
+
+
 def streaming_text_completion(
     messages: list[dict[str, Any]],
     max_tokens: int,
@@ -337,12 +354,18 @@ def streaming_text_completion(
     """
     response_messages = [*messages, {"role": "system", "content": _PLAIN_RESPONSE_DIRECTIVE}]
     remote_backend = _remote_leg_allowed(backend_mode_fn)
+    llm_started = time.monotonic()
+    llm_ok = False
     if remote_backend:
-        response = openai_compatible_fn(
-            response_messages,
-            max_tokens=max_tokens,
-            temperature=temperature,
-        )
+        try:
+            response = openai_compatible_fn(
+                response_messages,
+                max_tokens=max_tokens,
+                temperature=temperature,
+            )
+            llm_ok = True
+        finally:
+            record_llm_request("streaming", llm_ok, time.monotonic() - llm_started)
         content = _record_and_decode_content(response, record_token_usage_fn, "remote-response")
         content = _strip_think_tags(content)
         if content and not cancel_checker():
@@ -350,18 +373,12 @@ def streaming_text_completion(
         return content
 
     backend = cast(LLMBackend, llm_runtime.llm)
-    stream = backend.generate(
-        messages=response_messages,
-        max_tokens=max_tokens,
-        temperature=temperature,
-        repeat_penalty=1.1,
-        stream=True,
-    )
     text_filter = _VisibleTextFilter()
     parts: list[str] = []
     pending: list[str] = []
     pending_chars = 0
     last_flush = time.monotonic()
+    ttft_recorded = False
 
     def flush() -> None:
         nonlocal pending_chars, last_flush
@@ -374,30 +391,43 @@ def streaming_text_completion(
         parts.append(delta)
         delta_sink(delta)
 
+    def mark_first_token() -> None:
+        nonlocal ttft_recorded
+        if not ttft_recorded:
+            ttft_recorded = True
+            record_llm_ttft("streaming", time.monotonic() - llm_started)
+
+    stream: Any = None
     try:
+        stream = backend.generate(
+            messages=response_messages,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            repeat_penalty=1.1,
+            stream=True,
+        )
         for chunk in stream:
             if cancel_checker():
                 break
-            choices = chunk.get("choices", []) if isinstance(chunk, dict) else []
-            choice = choices[0] if choices else {}
-            delta = choice.get("delta", {}).get("content") or choice.get("text", "")
-            if not isinstance(delta, str) or not delta:
-                continue
-            visible = text_filter.feed(delta)
+            visible = _visible_stream_delta(chunk, text_filter)
             if not visible:
                 continue
+            mark_first_token()
             pending.append(visible)
             pending_chars += len(visible)
             if pending_chars >= 32 or time.monotonic() - last_flush >= 0.03:
                 flush()
         tail = text_filter.finish()
         if tail:
+            mark_first_token()
             pending.append(tail)
         flush()
+        llm_ok = True
     finally:
         close = getattr(stream, "close", None)
         if callable(close):
             close()
+        record_llm_request("streaming", llm_ok, time.monotonic() - llm_started)
     return "".join(parts)
 
 
@@ -410,6 +440,8 @@ def structured_completion(messages: list[dict[str, Any]], max_tokens: int, tempe
     # the decode-error wrapper — inside it, the policy refusal is relabelled as
     # a JSON decoding failure and callers can not tell the two apart (finding 16).
     remote_backend = _remote_leg_allowed(backend_mode_fn)
+    llm_started = time.monotonic()
+    llm_ok = False
     try:
         if remote_backend:
             response = openai_compatible_fn(
@@ -424,10 +456,17 @@ def structured_completion(messages: list[dict[str, Any]], max_tokens: int, tempe
                 repeat_penalty=1.1, stream=False,
                 grammar=LlamaGrammar.from_json_schema(json.dumps(schema)),
             )
+        llm_ok = True
     except Exception as error:
         msg = f"Structured JSON decoding failed: {error}"
         raise RuntimeError(msg) from error
+    finally:
+        record_llm_request("structured", llm_ok, time.monotonic() - llm_started)
 
+    usage = response.get("usage", {})
+    in_tok, out_tok = usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
+    if in_tok or out_tok:
+        record_token_usage(in_tok, out_tok)
     content = response.get("choices", [{}])[0].get("message", {}).get("content", "")
     if not isinstance(content, str):
         # RuntimeError (not TypeError): same decoder contract as above.

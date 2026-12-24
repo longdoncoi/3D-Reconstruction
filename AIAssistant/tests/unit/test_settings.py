@@ -38,10 +38,14 @@ from ai_assistant.settings import (
     lsp_binaries,
     max_request_bytes,
     observability_enabled,
+    otel_service_name,
     otlp_exporter_endpoint,
+    otlp_logs_endpoint,
+    otlp_metrics_endpoint,
     rag_enabled,
     rate_limit_per_minute,
     task_retention_days,
+    trace_payloads_enabled,
     transport_tokens,
     vision_llm_enabled,
 )
@@ -295,6 +299,34 @@ class OtlpExporterEndpointTests(unittest.TestCase):
 
     def test_observability_without_an_endpoint_is_none(self):
         self.assertIsNone(otlp_exporter_endpoint({"AGENT_OBSERVABILITY": "1"}))
+
+    def test_otel_service_name_defaults_and_strips(self):
+        self.assertEqual(otel_service_name({}), "ai-assistant")
+        self.assertEqual(otel_service_name({"OTEL_SERVICE_NAME": "  "}), "ai-assistant")
+        self.assertEqual(otel_service_name({"OTEL_SERVICE_NAME": " custom-svc "}), "custom-svc")
+
+    def test_metrics_and_logs_endpoints_respect_toggle_and_override(self):
+        self.assertIsNone(otlp_metrics_endpoint({"AGENT_OTLP_ENDPOINT": "http://c:4318/v1/traces"}))
+        self.assertIsNone(otlp_logs_endpoint({"AGENT_OTLP_ENDPOINT": "http://c:4318/v1/traces"}))
+        derived_env = {"AGENT_OBSERVABILITY": "1", "AGENT_OTLP_ENDPOINT": "http://c:4318/v1/traces"}
+        self.assertEqual(otlp_metrics_endpoint(derived_env), "http://c:4318/v1/metrics")
+        self.assertEqual(otlp_logs_endpoint(derived_env), "http://c:4318/v1/logs")
+        override_env = {
+            **derived_env,
+            "AGENT_OTLP_METRICS_ENDPOINT": " http://m:4318/v1/metrics ",
+            "AGENT_OTLP_LOGS_ENDPOINT": " http://l:4318/v1/logs ",
+        }
+        self.assertEqual(otlp_metrics_endpoint(override_env), "http://m:4318/v1/metrics")
+        self.assertEqual(otlp_logs_endpoint(override_env), "http://l:4318/v1/logs")
+        non_standard = {"AGENT_OBSERVABILITY": "1", "AGENT_OTLP_ENDPOINT": "http://c:4318/custom"}
+        self.assertIsNone(otlp_metrics_endpoint(non_standard))
+        self.assertIsNone(otlp_logs_endpoint(non_standard))
+
+    def test_trace_payloads_enabled_defaults_on_and_respects_falsey_values(self):
+        self.assertTrue(trace_payloads_enabled({}))
+        self.assertTrue(trace_payloads_enabled({"AGENT_TRACE_PAYLOADS": "1"}))
+        for raw in ("0", "false", "FALSE", "no", "off"):
+            self.assertFalse(trace_payloads_enabled({"AGENT_TRACE_PAYLOADS": raw}))
 
 
 class LangsmithSettingsTests(unittest.TestCase):

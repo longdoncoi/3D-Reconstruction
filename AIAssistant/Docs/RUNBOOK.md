@@ -146,11 +146,36 @@ phải lấy từ metrics của chính bạn. Không có con số nào ở đây
 | Recovery cancel-to-stop | p95 `agent_recovery_seconds` (SCORECARD #4) | < 2s |
 | Nguyên vẹn artifact | log `ModelIntegrityError` | 0 lần |
 
-## 3. Cảnh báo (Prometheus)
+## 3. Cảnh báo (Prometheus) & Stack Observability (OTel + Loki + Jaeger + Grafana)
 
-`/metrics` dùng admin guard. Cấu hình Prometheus bằng `bearer_token_file` trỏ
-tới secret chứa `AI_ADMIN_TOKEN`; không đưa token trực tiếp vào file cấu hình
-được commit hoặc command line.
+Khởi chạy đầy đủ pipeline **Metrics → Prometheus**, **Logs → Loki**, **Traces → Jaeger**
+và dashboard **PromQL + LogQL + Traces** trong Grafana qua overlay Compose:
+
+```powershell
+cd AIAssistant
+# Desktop-local (Qt/Python server chạy trên host -> localhost:4318)
+docker compose -f compose.observability.yaml up -d
+
+# Full-container (chạy cả ai-assistant trong Docker)
+docker compose -f compose.yaml -f compose.observability.yaml -f compose.observability.app.yaml up -d
+```
+
+- **Grafana:** `http://127.0.0.1:3000` (dashboard *AI Assistant — Observability*,
+  datasource `Prometheus`, `Loki`, `Jaeger` đã provisioning sẵn với liên kết chéo
+  `trace_id` ↔ logs ↔ metrics; đặt `GRAFANA_ADMIN_PASSWORD` trong `.env` cho môi
+  trường dùng chung).
+- **Prometheus:** `http://127.0.0.1:9090` (scrape `otel-collector:8889`, rules ở
+  `observability/prometheus/alerts.yml`).
+- **Loki:** `http://127.0.0.1:3100` (nhận OTLP native tại `/otlp/v1/logs`,
+  `allow_structured_metadata: true`).
+- **Jaeger:** `http://127.0.0.1:16686` (nhận OTLP gRPC từ Collector ở `jaeger:4317`).
+- **OTel Collector:** `http://127.0.0.1:4318` (HTTP) / `:4317` (gRPC), health check `:13133`.
+
+Nếu muốn Prometheus scrape **trực tiếp** endpoint `/metrics` của ứng dụng (song song
+hoặc thay cho OTLP push): `/metrics` dùng admin guard — cấu hình `bearer_token_file`
+/ `credentials_file` trỏ tới secret chứa `AI_ADMIN_TOKEN`; không đưa token trực tiếp
+vào file cấu hình được commit hoặc command line (xem job mẫu `ai-assistant-direct`
+trong `observability/prometheus/prometheus.yml`).
 
 ```promql
 # Client bị chặn liên tục — xem peer nào, đừng nới limit ngay

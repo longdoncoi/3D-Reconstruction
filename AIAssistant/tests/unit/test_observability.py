@@ -33,6 +33,9 @@ class _FakeMetric:
     def inc(self, amount: float = 1) -> None:
         self.observations.append(("inc", amount))
 
+    def dec(self, amount: float = 1) -> None:
+        self.observations.append(("dec", amount))
+
     def observe(self, value: float) -> None:
         self.observations.append(("observe", value))
 
@@ -40,14 +43,16 @@ class _FakeMetric:
 class _FakePromClient:
     def __init__(self, fail: bool = False) -> None:
         self.created: dict[str, _FakeMetric] = {}
+        self.created_kwargs: dict[str, dict] = {}
         self.fail = fail
 
     def _make(self, name, *args, **kwargs):
         metric = _FakeMetric(name)
         self.created[name] = metric
+        self.created_kwargs[name] = kwargs
         return metric
 
-    Counter = Histogram = _make
+    Counter = Gauge = Histogram = _make
 
     def generate_latest(self) -> bytes:
         if self.fail:
@@ -73,6 +78,11 @@ class MetricsTests(unittest.TestCase):
             metrics_module.record_recovery(0.5)
             metrics_module.record_throttle("http")
             metrics_module.record_http_request("get", 503)
+            metrics_module.record_http_duration("get", "/health", 0.1)
+            metrics_module.track_http_in_flight(1)
+            metrics_module.track_http_in_flight(-1)
+            metrics_module.record_llm_request("constrained", True, 0.5)
+            metrics_module.record_llm_ttft("streaming", 0.2)
             self.assertIsNone(metrics_module.prometheus_payload())
 
     def test_missing_sdk_falls_back_to_empty(self):
@@ -104,8 +114,39 @@ class MetricsTests(unittest.TestCase):
                 metrics_module.record_recovery(-1)
                 metrics_module.record_throttle("http")
                 metrics_module.record_http_request("post", 503)
+                metrics_module.record_http_duration("post", "/v1/agent/run", 1.25)
+                metrics_module.record_http_duration("get", "/health", -0.5)
+                metrics_module.track_http_in_flight(1)
+                metrics_module.track_http_in_flight(-1)
+                metrics_module.record_llm_request("constrained", True, 2.0)
+                metrics_module.record_llm_request("structured", False, -1.0)
+                metrics_module.record_llm_ttft("streaming", 0.4)
+                metrics_module.record_llm_ttft("streaming", -0.2)
                 payload = metrics_module.prometheus_payload()
         self.assertEqual(payload, b"prometheus-payload")
+        self.assertEqual(
+            fake.created_kwargs["agent_request_duration_seconds"]["buckets"],
+            metrics_module._SECONDS_HISTOGRAM_BUCKETS,
+        )
+        self.assertEqual(
+            fake.created_kwargs["agent_http_request_duration_seconds"]["buckets"],
+            metrics_module._HTTP_LATENCY_BUCKETS,
+        )
+        self.assertEqual(
+            fake.created_kwargs["agent_llm_ttft_seconds"]["buckets"],
+            metrics_module._TTFT_BUCKETS,
+        )
+        self.assertIn(("labels", ("POST", "/v1/agent/run")), metrics["http_latency"].observations)
+        self.assertIn(("observe", 1.25), metrics["http_latency"].observations)
+        self.assertIn(("observe", 0.0), metrics["http_latency"].observations)
+        self.assertIn(("inc", 1), metrics["http_in_flight"].observations)
+        self.assertIn(("dec", 1), metrics["http_in_flight"].observations)
+        self.assertIn(("labels", ("constrained", "success")), metrics["llm_requests"].observations)
+        self.assertIn(("labels", ("structured", "error")), metrics["llm_requests"].observations)
+        self.assertIn(("observe", 2.0), metrics["llm_latency"].observations)
+        self.assertIn(("observe", 0.0), metrics["llm_latency"].observations)
+        self.assertIn(("observe", 0.4), metrics["llm_ttft"].observations)
+        self.assertIn(("observe", 0.0), metrics["llm_ttft"].observations)
         self.assertIn(("labels", ("read", "success")), metrics["tool"].observations)
         self.assertIn(("labels", ("read", "error")), metrics["tool"].observations)
         self.assertIn(("observe", 1.5), metrics["tool_latency"].observations)
@@ -122,6 +163,152 @@ class MetricsTests(unittest.TestCase):
         # HTTP response codes are a separate vocabulary from node outcomes.
         self.assertIn(("labels", ("POST", "503")), metrics["http_requests"].observations)
         self.assertIn(("inc", 1), metrics["http_requests"].observations)
+
+    def test_otel_meter_mirrors_all_metrics_and_clears(self):
+        class _FakeInstrument:
+            def __init__(self, kind: str, name: str, **kwargs) -> None:
+                self.kind = kind
+                self.name = name
+                self.kwargs = kwargs
+                self.calls: list = []
+
+            def add(self, amount, attributes=None) -> None:
+                self.calls.append(("add", amount, attributes))
+
+            def record(self, value, attributes=None) -> None:
+                self.calls.append(("record", value, attributes))
+
+        class _FakeMeter:
+            def __init__(self) -> None:
+                self.instruments: dict[str, _FakeInstrument] = {}
+
+            def create_counter(self, name: str, **kwargs) -> _FakeInstrument:
+                inst = _FakeInstrument("counter", name, **kwargs)
+                self.instruments[name] = inst
+                return inst
+
+            def create_histogram(self, name: str, **kwargs) -> _FakeInstrument:
+                inst = _FakeInstrument("histogram", name, **kwargs)
+                self.instruments[name] = inst
+                return inst
+
+            def create_up_down_counter(self, name: str, **kwargs) -> _FakeInstrument:
+                inst = _FakeInstrument("up_down_counter", name, **kwargs)
+                self.instruments[name] = inst
+                return inst
+
+        meter = _FakeMeter()
+        self.addCleanup(metrics_module.set_otel_meter, None)
+        with mock.patch.object(metrics_module, "observability_enabled", return_value=False):
+            metrics_module.set_otel_meter(meter)
+            metrics_module.record_otel_span_outcome("agent.plan", "success", -1.0)
+            metrics_module.record_tool("read", True, duration_seconds=0.5)
+            metrics_module.record_tool("read", False)
+            metrics_module.record_http_request("get", 200)
+            metrics_module.record_http_duration("get", "/health", 0.1)
+            metrics_module.track_http_in_flight(1)
+            metrics_module.track_http_in_flight(-1)
+            metrics_module.record_llm_request("streaming", True, 1.5)
+            metrics_module.record_llm_ttft("streaming", 0.3)
+            metrics_module.record_approval("approved")
+            metrics_module.record_schema_error("write")
+            metrics_module.record_recovery(1.2)
+            metrics_module.record_token_usage(10, 5)
+            metrics_module.record_step_guard("ok")
+            metrics_module.record_throttle("http")
+
+        self.assertEqual(
+            meter.instruments["agent_requests"].calls,
+            [("add", 1, {"endpoint": "agent.plan", "status": "success"})],
+        )
+        self.assertEqual(
+            meter.instruments["agent_request_duration"].calls,
+            [("record", 0.0, {"endpoint": "agent.plan"})],
+        )
+        self.assertEqual(
+            meter.instruments["agent_tool_duration"].calls,
+            [("record", 0.5, {"tool": "read"})],
+        )
+        self.assertEqual(
+            meter.instruments["agent_http_requests"].calls,
+            [("add", 1, {"method": "GET", "status": "200"})],
+        )
+        self.assertEqual(
+            meter.instruments["agent_http_request_duration"].calls,
+            [("record", 0.1, {"method": "GET", "route": "/health"})],
+        )
+        self.assertEqual(
+            meter.instruments["agent_http_in_flight_requests"].calls,
+            [("add", 1, None), ("add", -1, None)],
+        )
+        self.assertEqual(
+            meter.instruments["agent_llm_requests"].calls,
+            [("add", 1, {"mode": "streaming", "outcome": "success"})],
+        )
+        self.assertEqual(
+            meter.instruments["agent_llm_request_duration"].calls,
+            [("record", 1.5, {"mode": "streaming"})],
+        )
+        self.assertEqual(
+            meter.instruments["agent_llm_ttft"].calls,
+            [("record", 0.3, {"mode": "streaming"})],
+        )
+        self.assertEqual(
+            meter.instruments["agent_recovery"].calls,
+            [("record", 1.2, None)],
+        )
+        self.assertEqual(
+            meter.instruments["agent_tokens"].calls,
+            [("add", 10, {"type": "prompt"}), ("add", 5, {"type": "completion"})],
+        )
+        metrics_module.set_otel_meter(None)
+        self.assertEqual(metrics_module._otel_metrics, {})
+        metrics_module.record_otel_span_outcome("agent.plan", "error", 0.2)
+
+    def test_register_process_metrics_covers_psutil_and_fallbacks(self):
+        created: dict[str, list] = {}
+
+        class _Meter:
+            def create_observable_gauge(self, name: str, callbacks=None, **kwargs) -> None:
+                created[name] = list(callbacks or [])
+
+            def create_observable_counter(self, name: str, callbacks=None, **kwargs) -> None:
+                created[name] = list(callbacks or [])
+
+        fake_otel_metrics = SimpleNamespace(Observation=lambda value: ("obs", value))
+        fake_proc = SimpleNamespace(
+            memory_info=lambda: SimpleNamespace(rss=123456),
+            cpu_times=lambda: SimpleNamespace(user=1.25, system=0.75),
+        )
+        fake_psutil = SimpleNamespace(Process=lambda: fake_proc)
+
+        with mock.patch.dict(
+            sys.modules,
+            {"opentelemetry.metrics": None, "psutil": None},
+        ):
+            metrics_module.register_process_metrics(_Meter())
+        self.assertEqual(created, {})
+
+        with mock.patch.dict(
+            sys.modules,
+            {"opentelemetry.metrics": fake_otel_metrics, "psutil": None},
+        ):
+            metrics_module.register_process_metrics(_Meter())
+        self.assertEqual(set(created), {"agent_process_uptime"})
+        self.assertGreaterEqual(created["agent_process_uptime"][0](None)[0][1], 0.0)
+
+        created.clear()
+        with mock.patch.dict(
+            sys.modules,
+            {"opentelemetry.metrics": fake_otel_metrics, "psutil": fake_psutil},
+        ):
+            metrics_module.register_process_metrics(_Meter())
+        self.assertEqual(
+            set(created),
+            {"agent_process_uptime", "agent_process_resident_memory", "agent_process_cpu"},
+        )
+        self.assertEqual(created["agent_process_resident_memory"][0](None), [("obs", 123456)])
+        self.assertEqual(created["agent_process_cpu"][0](None), [("obs", 2.0)])
 
 
 class LatencyQuantileTests(unittest.TestCase):
@@ -209,6 +396,7 @@ class CurrentTraceparentTests(unittest.TestCase):
 class _FakeSpan:
     def __init__(self) -> None:
         self.attributes: list = []
+        self.statuses: list = []
         self.entered = False
         self.exited = None
 
@@ -218,6 +406,9 @@ class _FakeSpan:
 
     def set_attribute(self, key, value):
         self.attributes.append((key, value))
+
+    def set_status(self, status):
+        self.statuses.append(status)
 
     def __exit__(self, *exc):
         self.exited = exc
@@ -378,6 +569,54 @@ class TracingTests(unittest.TestCase):
         self.assertIsNone(
             tracing_module._set_trace_payload_attributes(object(), "agent.node.input", {"node": "plan"})
         )
+
+    def test_otel_payload_scrubs_pii_and_can_be_disabled(self):
+        span = _FakeSpan()
+        payload = {
+            "user_request": "email alice@example.com from 10.2.3.4",
+            "api_key": "secret1234567890",
+            "iteration": 1,
+        }
+        with mock.patch.object(tracing_module, "trace_payloads_enabled", return_value=True):
+            tracing_module._set_trace_payload_attributes(span, "agent.node.input", payload)
+        attrs = dict(span.attributes)
+        self.assertNotIn("alice@example.com", attrs["agent.node.input.json"])
+        self.assertNotIn("10.2.3.4", attrs["agent.node.input.json"])
+        self.assertIn("[REDACTED_EMAIL]", attrs["agent.node.input.user_request"])
+        self.assertIn("[REDACTED_IP]", attrs["agent.node.input.user_request"])
+        self.assertEqual(attrs["agent.node.input.iteration"], 1)
+
+        disabled_span = _FakeSpan()
+        with mock.patch.object(tracing_module, "trace_payloads_enabled", return_value=False):
+            tracing_module._set_trace_payload_attributes(disabled_span, "agent.node.input", payload)
+        self.assertEqual(disabled_span.attributes, [])
+
+    def test_mark_span_error_if_needed_covers_outcomes_and_sdk_fallback(self):
+        fake_trace = SimpleNamespace(
+            StatusCode=SimpleNamespace(ERROR="ERROR"),
+            Status=lambda code, desc: (code, desc),
+        )
+        ok_span = _FakeSpan()
+        with mock.patch.dict(sys.modules, {"opentelemetry.trace": fake_trace}):
+            tracing_module._mark_span_error_if_needed(ok_span, "success", {"decision": "ok"})
+            tracing_module._mark_span_error_if_needed(object(), "error", {})
+            err_span = _FakeSpan()
+            tracing_module._mark_span_error_if_needed(
+                err_span,
+                "success",
+                {"error": "token=abcdefgh12345678"},
+            )
+            flag_span = _FakeSpan()
+            tracing_module._mark_span_error_if_needed(flag_span, "success", {"success": False})
+        self.assertEqual(ok_span.statuses, [])
+        self.assertEqual(err_span.statuses[0][0], "ERROR")
+        self.assertNotIn("abcdefgh12345678", err_span.statuses[0][1])
+        self.assertEqual(flag_span.statuses, [("ERROR", "error")])
+
+        missing_sdk_span = _FakeSpan()
+        with mock.patch.dict(sys.modules, {"opentelemetry.trace": None}):
+            tracing_module._mark_span_error_if_needed(missing_sdk_span, "error", {})
+        self.assertEqual(missing_sdk_span.statuses, [])
 
     def test_langsmith_trace_disabled_yields_empty_context(self):
         with mock.patch.object(tracing_module, "start_langsmith_run", return_value=None):

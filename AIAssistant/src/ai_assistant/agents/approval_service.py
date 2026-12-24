@@ -111,8 +111,9 @@ class ApprovalService(ContextService):
         if self._ctx.tool_gateway is not None:
             self._ctx.tool_gateway.issue_approval_grant(tool_name, tool_params, run_token)
             self._ctx.tool_gateway.issue_approval_grant(tool_name, tool_params, direct_token)
+        tool_started = time.monotonic()
         tool_result = self._execute_approved(tool_name, tool_params, direct_token)
-        record_tool(tool_name, "error" not in tool_result, time.monotonic())
+        record_tool(tool_name, "error" not in tool_result, time.monotonic() - tool_started)
 
         prior_step_count = len(action["steps"])
         steps: list[Step] = action["steps"]
