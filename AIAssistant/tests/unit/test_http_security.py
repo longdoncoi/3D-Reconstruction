@@ -346,7 +346,7 @@ class HttpMetricsMiddlewareTests(unittest.TestCase):
             "ai_assistant.bootstrap.app_factory.record_http_request",
         ) as record:
             asyncio.run(app({"type": "http", "method": "GET"}, _receive, _send))
-        record.assert_called_once_with("GET", 503)
+        record.assert_called_once_with("GET", 503, "unmatched")
 
     def test_http_middleware_tracks_in_flight_and_bounded_route_duration(self) -> None:
         from types import SimpleNamespace

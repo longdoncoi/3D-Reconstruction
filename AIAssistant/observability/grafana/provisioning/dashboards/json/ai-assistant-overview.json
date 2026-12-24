@@ -1,10 +1,16 @@
 {
   "uid": "ai-assistant-overview",
   "title": "AI Assistant — Observability (PromQL + LogQL + Traces)",
-  "tags": ["ai-assistant", "opentelemetry", "prometheus", "loki", "jaeger"],
+  "tags": [
+    "ai-assistant",
+    "opentelemetry",
+    "prometheus",
+    "loki",
+    "jaeger"
+  ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 3,
+  "version": 4,
   "refresh": "15s",
   "time": {
     "from": "now-1h",
@@ -23,8 +29,16 @@
           "value": "ai-assistant"
         },
         "options": [
-          {"text": "ai-assistant", "value": "ai-assistant", "selected": true},
-          {"text": "All", "value": ".*", "selected": false}
+          {
+            "text": "ai-assistant",
+            "value": "ai-assistant",
+            "selected": true
+          },
+          {
+            "text": "All",
+            "value": ".*",
+            "selected": false
+          }
         ]
       },
       {
@@ -47,11 +61,31 @@
           "value": ".*"
         },
         "options": [
-          {"text": "All", "value": ".*", "selected": true},
-          {"text": "INFO", "value": "INFO", "selected": false},
-          {"text": "WARNING", "value": "WARNING", "selected": false},
-          {"text": "ERROR", "value": "ERROR", "selected": false},
-          {"text": "CRITICAL", "value": "CRITICAL", "selected": false}
+          {
+            "text": "All",
+            "value": ".*",
+            "selected": true
+          },
+          {
+            "text": "INFO",
+            "value": "INFO",
+            "selected": false
+          },
+          {
+            "text": "WARNING",
+            "value": "WARNING",
+            "selected": false
+          },
+          {
+            "text": "ERROR",
+            "value": "ERROR",
+            "selected": false
+          },
+          {
+            "text": "CRITICAL",
+            "value": "CRITICAL",
+            "selected": false
+          }
         ]
       },
       {
@@ -72,15 +106,33 @@
       "type": "row",
       "title": "KPI Overview (PromQL)",
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 0}
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      }
     },
     {
       "id": 2,
       "type": "stat",
       "title": "HTTP Request Rate",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 4, "w": 4, "x": 0, "y": 1},
-      "fieldConfig": {"defaults": {"unit": "reqps", "decimals": 2}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "decimals": 2
+        }
+      },
       "targets": [
         {
           "refId": "A",
@@ -93,8 +145,16 @@
       "id": 3,
       "type": "stat",
       "title": "HTTP In-Flight",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 4, "w": 4, "x": 4, "y": 1},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 1
+      },
       "fieldConfig": {
         "defaults": {
           "unit": "short",
@@ -102,9 +162,18 @@
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "green", "value": null},
-              {"color": "orange", "value": 8},
-              {"color": "red", "value": 16}
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 8
+              },
+              {
+                "color": "red",
+                "value": 16
+              }
             ]
           }
         }
@@ -121,8 +190,16 @@
       "id": 4,
       "type": "stat",
       "title": "HTTP p95 Latency",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 4, "w": 4, "x": 8, "y": 1},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 1
+      },
       "fieldConfig": {
         "defaults": {
           "unit": "s",
@@ -130,17 +207,27 @@
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "green", "value": null},
-              {"color": "orange", "value": 2},
-              {"color": "red", "value": 10}
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 10
+              },
+              {
+                "color": "red",
+                "value": 60
+              }
             ]
-          }
+          },
+          "noValue": "—"
         }
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(agent_http_request_duration_seconds_bucket{service_name=~\"$service\"}[5m]))) or vector(0)",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(agent_http_request_duration_seconds_bucket{service_name=~\"$service\",route!~\"/health|/livez|/readyz|unmatched\"}[5m])))",
           "legendFormat": "p95"
         }
       ]
@@ -149,8 +236,16 @@
       "id": 5,
       "type": "stat",
       "title": "5xx Error Ratio",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 4, "w": 4, "x": 12, "y": 1},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 1
+      },
       "fieldConfig": {
         "defaults": {
           "unit": "percentunit",
@@ -158,9 +253,18 @@
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "green", "value": null},
-              {"color": "orange", "value": 0.005},
-              {"color": "red", "value": 0.01}
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.005
+              },
+              {
+                "color": "red",
+                "value": 0.01
+              }
             ]
           }
         }
@@ -177,8 +281,16 @@
       "id": 6,
       "type": "stat",
       "title": "LLM p95 Latency",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 4, "w": 4, "x": 16, "y": 1},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 1
+      },
       "fieldConfig": {
         "defaults": {
           "unit": "s",
@@ -186,17 +298,27 @@
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "green", "value": null},
-              {"color": "orange", "value": 15},
-              {"color": "red", "value": 30}
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 30
+              },
+              {
+                "color": "red",
+                "value": 60
+              }
             ]
-          }
+          },
+          "noValue": "—"
         }
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(agent_llm_request_duration_seconds_bucket{service_name=~\"$service\"}[5m]))) or vector(0)",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(agent_llm_request_duration_seconds_bucket{service_name=~\"$service\"}[5m])))",
           "legendFormat": "llm p95"
         }
       ]
@@ -205,8 +327,16 @@
       "id": 7,
       "type": "stat",
       "title": "503 / Throttled Rate",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 4, "w": 4, "x": 20, "y": 1},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 1
+      },
       "fieldConfig": {
         "defaults": {
           "unit": "reqps",
@@ -214,9 +344,18 @@
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "green", "value": null},
-              {"color": "orange", "value": 0.05},
-              {"color": "red", "value": 0.2}
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.05
+              },
+              {
+                "color": "red",
+                "value": 0.2
+              }
             ]
           }
         }
@@ -234,15 +373,32 @@
       "type": "row",
       "title": "HTTP & Agent Traffic / Latency (PromQL)",
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 5}
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      }
     },
     {
       "id": 9,
       "type": "timeseries",
       "title": "HTTP Requests by Method & Status",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 7, "w": 12, "x": 0, "y": 6},
-      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      },
       "targets": [
         {
           "refId": "A",
@@ -255,23 +411,35 @@
       "id": 10,
       "type": "timeseries",
       "title": "HTTP Latency by Route (p50 / p95 / p99)",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 7, "w": 12, "x": 12, "y": 6},
-      "fieldConfig": {"defaults": {"unit": "s"}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      },
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.50, sum by (le, route) (rate(agent_http_request_duration_seconds_bucket{service_name=~\"$service\"}[5m])))",
+          "expr": "histogram_quantile(0.50, sum by (le, route) (rate(agent_http_request_duration_seconds_bucket{service_name=~\"$service\",route!=\"unmatched\"}[5m])))",
           "legendFormat": "p50 {{route}}"
         },
         {
           "refId": "B",
-          "expr": "histogram_quantile(0.95, sum by (le, route) (rate(agent_http_request_duration_seconds_bucket{service_name=~\"$service\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, route) (rate(agent_http_request_duration_seconds_bucket{service_name=~\"$service\",route!=\"unmatched\"}[5m])))",
           "legendFormat": "p95 {{route}}"
         },
         {
           "refId": "C",
-          "expr": "histogram_quantile(0.99, sum by (le, route) (rate(agent_http_request_duration_seconds_bucket{service_name=~\"$service\"}[5m])))",
+          "expr": "histogram_quantile(0.99, sum by (le, route) (rate(agent_http_request_duration_seconds_bucket{service_name=~\"$service\",route!=\"unmatched\"}[5m])))",
           "legendFormat": "p99 {{route}}"
         }
       ]
@@ -280,9 +448,21 @@
       "id": 11,
       "type": "timeseries",
       "title": "Agent Node Outcomes (agent_requests_total)",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 7, "w": 12, "x": 0, "y": 13},
-      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 13
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      },
       "targets": [
         {
           "refId": "A",
@@ -295,9 +475,21 @@
       "id": 12,
       "type": "timeseries",
       "title": "Agent Node p95 Latency (agent_request_duration_seconds)",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 7, "w": 12, "x": 12, "y": 13},
-      "fieldConfig": {"defaults": {"unit": "s"}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 13
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      },
       "targets": [
         {
           "refId": "A",
@@ -307,19 +499,97 @@
       ]
     },
     {
+      "id": 40,
+      "type": "timeseries",
+      "title": "HTTP 5xx Error Ratio by Route",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 20
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (route) (rate(agent_http_requests_total{service_name=~\"$service\",status=~\"5..\"}[5m])) / clamp_min(sum by (route) (rate(agent_http_requests_total{service_name=~\"$service\"}[5m])), 1e-9)",
+          "legendFormat": "5xx {{route}}"
+        }
+      ]
+    },
+    {
+      "id": 41,
+      "type": "timeseries",
+      "title": "Throttles & 503 Overload by Surface",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 20
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (surface) (rate(agent_http_throttled_total{service_name=~\"$service\"}[5m]))",
+          "legendFormat": "throttle {{surface}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (route) (rate(agent_http_requests_total{service_name=~\"$service\",status=\"503\"}[5m]))",
+          "legendFormat": "503 {{route}}"
+        }
+      ]
+    },
+    {
       "id": 13,
       "type": "row",
       "title": "LLM Inference & Tokens (PromQL)",
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 20}
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 26
+      }
     },
     {
       "id": 14,
       "type": "timeseries",
       "title": "LLM Calls by Mode & Outcome",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 7, "w": 8, "x": 0, "y": 21},
-      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 27
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      },
       "targets": [
         {
           "refId": "A",
@@ -332,9 +602,21 @@
       "id": 15,
       "type": "timeseries",
       "title": "LLM p95 Latency & TTFT",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 7, "w": 8, "x": 8, "y": 21},
-      "fieldConfig": {"defaults": {"unit": "s"}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 27
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      },
       "targets": [
         {
           "refId": "A",
@@ -352,9 +634,21 @@
       "id": 16,
       "type": "timeseries",
       "title": "Token Rate (tokens/s)",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 7, "w": 4, "x": 16, "y": 21},
-      "fieldConfig": {"defaults": {"unit": "short"}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 4,
+        "x": 16,
+        "y": 27
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
       "targets": [
         {
           "refId": "A",
@@ -367,31 +661,78 @@
       "id": 17,
       "type": "stat",
       "title": "Tokens in Range",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 7, "w": 4, "x": 20, "y": 21},
-      "fieldConfig": {"defaults": {"unit": "short", "decimals": 0}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 4,
+        "x": 20,
+        "y": 27
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        }
+      },
       "targets": [
         {
           "refId": "A",
           "expr": "sum by (type) (increase(agent_tokens_total{service_name=~\"$service\"}[$__range]))",
           "legendFormat": "{{type}}"
         }
-      ]
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto"
+      }
     },
     {
       "id": 18,
       "type": "row",
       "title": "Tools, Safety & Governance (PromQL)",
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 28}
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 34
+      }
     },
     {
       "id": 19,
       "type": "timeseries",
       "title": "Tool Call Rate by Outcome",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 7, "w": 8, "x": 0, "y": 29},
-      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 35
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      },
       "targets": [
         {
           "refId": "A",
@@ -404,9 +745,21 @@
       "id": 20,
       "type": "timeseries",
       "title": "Tool p95 Duration",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 7, "w": 8, "x": 8, "y": 29},
-      "fieldConfig": {"defaults": {"unit": "s"}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 35
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      },
       "targets": [
         {
           "refId": "A",
@@ -419,9 +772,21 @@
       "id": 21,
       "type": "timeseries",
       "title": "Schema Errors & Step Guard",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 7, "w": 8, "x": 16, "y": 29},
-      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 35
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      },
       "targets": [
         {
           "refId": "A",
@@ -439,9 +804,21 @@
       "id": 22,
       "type": "timeseries",
       "title": "Approval Decisions",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 6, "w": 12, "x": 0, "y": 36},
-      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 42
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      },
       "targets": [
         {
           "refId": "A",
@@ -454,9 +831,21 @@
       "id": 23,
       "type": "timeseries",
       "title": "Cancel Recovery p95 (s)",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 6, "w": 12, "x": 12, "y": 36},
-      "fieldConfig": {"defaults": {"unit": "s"}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 42
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      },
       "targets": [
         {
           "refId": "A",
@@ -470,19 +859,36 @@
       "type": "row",
       "title": "Runtime & OTel Pipeline Health (PromQL)",
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 42}
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 48
+      }
     },
     {
       "id": 25,
       "type": "timeseries",
       "title": "AI Assistant Process Memory (RSS)",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 7, "w": 6, "x": 0, "y": 43},
-      "fieldConfig": {"defaults": {"unit": "bytes"}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 0,
+        "y": 49
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        }
+      },
       "targets": [
         {
           "refId": "A",
-          "expr": "agent_process_resident_memory_bytes{service_name=~\"$service\"}",
+          "expr": "max by (service_name) (agent_process_resident_memory_bytes{service_name=~\"$service\"})",
           "legendFormat": "RSS {{service_name}}"
         }
       ]
@@ -491,14 +897,26 @@
       "id": 26,
       "type": "timeseries",
       "title": "AI Assistant CPU Rate (cores)",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 7, "w": 6, "x": 6, "y": 43},
-      "fieldConfig": {"defaults": {"unit": "short"}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 6,
+        "y": 49
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(agent_process_cpu_seconds_total{service_name=~\"$service\"}[5m])",
-          "legendFormat": "cpu {{service_name}}"
+          "expr": "sum by (service_name) (rate(agent_process_cpu_seconds_total{service_name=~\"$service\"}[5m]))",
+          "legendFormat": "CPU {{service_name}}"
         }
       ]
     },
@@ -506,9 +924,21 @@
       "id": 27,
       "type": "timeseries",
       "title": "OTel Collector Export Failures & Refusals",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 7, "w": 6, "x": 12, "y": 43},
-      "fieldConfig": {"defaults": {"unit": "short"}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 12,
+        "y": 49
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
       "targets": [
         {
           "refId": "A",
@@ -536,14 +966,497 @@
       "id": 28,
       "type": "timeseries",
       "title": "OTel Collector Queue Utilization",
-      "datasource": {"type": "prometheus", "uid": "prometheus-ds"},
-      "gridPos": {"h": 7, "w": 6, "x": 18, "y": 43},
-      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 18,
+        "y": 49
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        }
+      },
       "targets": [
         {
           "refId": "A",
-          "expr": "otelcol_exporter_queue_size / clamp_min(otelcol_exporter_queue_capacity, 1)",
+          "expr": "max by (exporter) (otelcol_exporter_queue_size) / clamp_min(max by (exporter) (otelcol_exporter_queue_capacity), 1)",
           "legendFormat": "{{exporter}}"
+        }
+      ]
+    },
+    {
+      "id": 42,
+      "type": "timeseries",
+      "title": "OTel Collector RSS vs Memory Limiter",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 56
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 335544320
+              },
+              {
+                "color": "red",
+                "value": 419430400
+              }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(otelcol_process_memory_rss)",
+          "legendFormat": "Collector RSS"
+        }
+      ]
+    },
+    {
+      "id": 43,
+      "type": "timeseries",
+      "title": "Process Threads & Open FDs/Handles",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 56
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (service_name) (agent_process_threads{service_name=~\"$service\"})",
+          "legendFormat": "threads {{service_name}}"
+        },
+        {
+          "refId": "B",
+          "expr": "max by (service_name) (agent_process_open_fds{service_name=~\"$service\"})",
+          "legendFormat": "open FDs/handles {{service_name}}"
+        }
+      ]
+    },
+    {
+      "id": 44,
+      "type": "stat",
+      "title": "Scrape Targets Up",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 56
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "DOWN",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "UP",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up",
+          "legendFormat": "{{job}}"
+        }
+      ]
+    },
+    {
+      "id": 45,
+      "type": "row",
+      "title": "GPU & VRAM (PromQL)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 63
+      }
+    },
+    {
+      "id": 46,
+      "type": "timeseries",
+      "title": "GPU VRAM Usage Ratio",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 0,
+        "y": 64
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.8
+              },
+              {
+                "color": "red",
+                "value": 0.9
+              }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(agent_gpu_memory_used_bytes / clamp_min(agent_gpu_memory_total_bytes, 1)) or (DCGM_FI_DEV_FB_USED / clamp_min(DCGM_FI_DEV_FB_USED + DCGM_FI_DEV_FB_FREE, 1))",
+          "legendFormat": "GPU {{gpu}} {{name}}"
+        }
+      ]
+    },
+    {
+      "id": 47,
+      "type": "timeseries",
+      "title": "GPU VRAM Used vs Total",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 6,
+        "y": 64
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "agent_gpu_memory_used_bytes or (DCGM_FI_DEV_FB_USED * 1024 * 1024)",
+          "legendFormat": "used GPU {{gpu}}"
+        },
+        {
+          "refId": "B",
+          "expr": "agent_gpu_memory_total_bytes or ((DCGM_FI_DEV_FB_USED + DCGM_FI_DEV_FB_FREE) * 1024 * 1024)",
+          "legendFormat": "total GPU {{gpu}}"
+        }
+      ]
+    },
+    {
+      "id": 48,
+      "type": "timeseries",
+      "title": "GPU Compute Utilization",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 12,
+        "y": 64
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "agent_gpu_utilization_ratio or (DCGM_FI_DEV_GPU_UTIL / 100)",
+          "legendFormat": "util GPU {{gpu}}"
+        }
+      ]
+    },
+    {
+      "id": 49,
+      "type": "timeseries",
+      "title": "GPU Temperature (°C) & Power (W)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 18,
+        "y": 64
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "agent_gpu_temperature_celsius or DCGM_FI_DEV_GPU_TEMP",
+          "legendFormat": "temp °C GPU {{gpu}}"
+        },
+        {
+          "refId": "B",
+          "expr": "agent_gpu_power_watts or DCGM_FI_DEV_POWER_USAGE",
+          "legendFormat": "power W GPU {{gpu}}"
+        }
+      ]
+    },
+    {
+      "id": 50,
+      "type": "row",
+      "title": "Disk, Storage & TSDB (PromQL)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 71
+      }
+    },
+    {
+      "id": 51,
+      "type": "timeseries",
+      "title": "Disk Space Free Ratio",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 5,
+        "x": 0,
+        "y": 72
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.15
+              },
+              {
+                "color": "green",
+                "value": 0.25
+              }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(agent_disk_free_bytes{target=\"data\"} / clamp_min(agent_disk_total_bytes{target=\"data\"}, 1)) or (node_filesystem_avail_bytes{fstype!~\"tmpfs|overlay|squashfs\"} / clamp_min(node_filesystem_size_bytes{fstype!~\"tmpfs|overlay|squashfs\"}, 1))",
+          "legendFormat": "free {{target}}{{mountpoint}}"
+        }
+      ]
+    },
+    {
+      "id": 52,
+      "type": "timeseries",
+      "title": "Disk Used / Free / Total",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 5,
+        "x": 5,
+        "y": 72
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (target) (agent_disk_used_bytes{target=\"data\"})",
+          "legendFormat": "used ({{target}})"
+        },
+        {
+          "refId": "B",
+          "expr": "max by (target) (agent_disk_free_bytes{target=\"data\"})",
+          "legendFormat": "free ({{target}})"
+        },
+        {
+          "refId": "C",
+          "expr": "max by (target) (agent_disk_total_bytes{target=\"data\"})",
+          "legendFormat": "total ({{target}})"
+        }
+      ]
+    },
+    {
+      "id": 53,
+      "type": "timeseries",
+      "title": "SQLite & RAG Cache Store Sizes",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 5,
+        "x": 10,
+        "y": 72
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (store) (agent_storage_file_bytes{service_name=~\"$service\"})",
+          "legendFormat": "{{store}}"
+        }
+      ]
+    },
+    {
+      "id": 54,
+      "type": "timeseries",
+      "title": "Disk I/O Rate (bytes/s)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 5,
+        "x": 15,
+        "y": 72
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(agent_disk_read_bytes_total[5m])) or sum(rate(node_disk_read_bytes_total[5m]))",
+          "legendFormat": "read"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(agent_disk_write_bytes_total[5m])) or sum(rate(node_disk_written_bytes_total[5m]))",
+          "legendFormat": "write"
+        }
+      ]
+    },
+    {
+      "id": 55,
+      "type": "timeseries",
+      "title": "Prometheus TSDB Head & WAL Size",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 4,
+        "x": 20,
+        "y": 72
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "prometheus_tsdb_head_chunks_storage_size_bytes",
+          "legendFormat": "head chunks"
+        },
+        {
+          "refId": "B",
+          "expr": "prometheus_tsdb_wal_storage_size_bytes",
+          "legendFormat": "WAL"
         }
       ]
     },
@@ -552,14 +1465,27 @@
       "type": "row",
       "title": "Logs — Structured OTLP Stream (LogQL)",
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 50}
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 79
+      }
     },
     {
       "id": 34,
       "type": "stat",
       "title": "ERROR / CRITICAL Logs",
-      "datasource": {"type": "loki", "uid": "loki-ds"},
-      "gridPos": {"h": 4, "w": 4, "x": 0, "y": 51},
+      "datasource": {
+        "type": "loki",
+        "uid": "loki-ds"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 80
+      },
       "fieldConfig": {
         "defaults": {
           "unit": "short",
@@ -567,9 +1493,18 @@
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "green", "value": null},
-              {"color": "orange", "value": 1},
-              {"color": "red", "value": 10}
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
             ]
           }
         }
@@ -586,8 +1521,16 @@
       "id": 35,
       "type": "stat",
       "title": "WARNING Logs",
-      "datasource": {"type": "loki", "uid": "loki-ds"},
-      "gridPos": {"h": 4, "w": 4, "x": 4, "y": 51},
+      "datasource": {
+        "type": "loki",
+        "uid": "loki-ds"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 80
+      },
       "fieldConfig": {
         "defaults": {
           "unit": "short",
@@ -595,9 +1538,18 @@
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "green", "value": null},
-              {"color": "orange", "value": 5},
-              {"color": "red", "value": 50}
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 5
+              },
+              {
+                "color": "red",
+                "value": 50
+              }
             ]
           }
         }
@@ -614,8 +1566,16 @@
       "id": 36,
       "type": "stat",
       "title": "Error Log Ratio",
-      "datasource": {"type": "loki", "uid": "loki-ds"},
-      "gridPos": {"h": 4, "w": 4, "x": 8, "y": 51},
+      "datasource": {
+        "type": "loki",
+        "uid": "loki-ds"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 80
+      },
       "fieldConfig": {
         "defaults": {
           "unit": "percentunit",
@@ -623,9 +1583,18 @@
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "green", "value": null},
-              {"color": "orange", "value": 0.01},
-              {"color": "red", "value": 0.05}
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.01
+              },
+              {
+                "color": "red",
+                "value": 0.05
+              }
             ]
           }
         }
@@ -642,9 +1611,21 @@
       "id": 37,
       "type": "timeseries",
       "title": "Top Warning/Error Loggers",
-      "datasource": {"type": "loki", "uid": "loki-ds"},
-      "gridPos": {"h": 10, "w": 12, "x": 12, "y": 51},
-      "fieldConfig": {"defaults": {"unit": "short"}},
+      "datasource": {
+        "type": "loki",
+        "uid": "loki-ds"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 80
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
       "targets": [
         {
           "refId": "A",
@@ -657,9 +1638,21 @@
       "id": 30,
       "type": "timeseries",
       "title": "Log Volume by Level (LogQL)",
-      "datasource": {"type": "loki", "uid": "loki-ds"},
-      "gridPos": {"h": 6, "w": 12, "x": 0, "y": 55},
-      "fieldConfig": {"defaults": {"unit": "short"}},
+      "datasource": {
+        "type": "loki",
+        "uid": "loki-ds"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 84
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
       "targets": [
         {
           "refId": "A",
@@ -672,8 +1665,16 @@
       "id": 31,
       "type": "logs",
       "title": "Application Logs (click TraceID to jump to Jaeger)",
-      "datasource": {"type": "loki", "uid": "loki-ds"},
-      "gridPos": {"h": 11, "w": 24, "x": 0, "y": 61},
+      "datasource": {
+        "type": "loki",
+        "uid": "loki-ds"
+      },
+      "gridPos": {
+        "h": 11,
+        "w": 24,
+        "x": 0,
+        "y": 90
+      },
       "options": {
         "showTime": true,
         "showLabels": true,
@@ -693,14 +1694,27 @@
       "type": "row",
       "title": "Traces — Distributed Tracing (Jaeger)",
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 72}
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 101
+      }
     },
     {
       "id": 33,
       "type": "table",
       "title": "Recent Traces (Jaeger Search)",
-      "datasource": {"type": "jaeger", "uid": "jaeger-ds"},
-      "gridPos": {"h": 9, "w": 24, "x": 0, "y": 73},
+      "datasource": {
+        "type": "jaeger",
+        "uid": "jaeger-ds"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 102
+      },
       "options": {
         "showHeader": true
       },
@@ -717,8 +1731,16 @@
       "id": 38,
       "type": "table",
       "title": "Slow Traces (> 2s)",
-      "datasource": {"type": "jaeger", "uid": "jaeger-ds"},
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 82},
+      "datasource": {
+        "type": "jaeger",
+        "uid": "jaeger-ds"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 111
+      },
       "options": {
         "showHeader": true
       },
@@ -736,8 +1758,16 @@
       "id": 39,
       "type": "table",
       "title": "Error Traces (error=true)",
-      "datasource": {"type": "jaeger", "uid": "jaeger-ds"},
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 82},
+      "datasource": {
+        "type": "jaeger",
+        "uid": "jaeger-ds"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 111
+      },
       "options": {
         "showHeader": true
       },

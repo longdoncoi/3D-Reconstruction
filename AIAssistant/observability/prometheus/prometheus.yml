@@ -2,6 +2,11 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
 rule_files:
   - /etc/prometheus/alerts.yml
 
@@ -10,6 +15,12 @@ scrape_configs:
   - job_name: otel-collector-metrics
     static_configs:
       - targets: ["otel-collector:8889"]
+    metric_relabel_configs:
+      # Drop pure duplicate/SDK-noise labels while keeping service_name,
+      # service_instance_id (for multi-replica collision safety), and
+      # deployment_environment.
+      - regex: "exported_instance|exported_job|telemetry_sdk_.*"
+        action: labeldrop
 
   # Self-monitoring for OpenTelemetry Collector health and pipeline counters
   - job_name: otel-collector-self

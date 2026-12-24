@@ -63,7 +63,9 @@ class _FakePromClient:
 class MetricsTests(unittest.TestCase):
     def setUp(self):
         metrics_module._metrics = None
+        metrics_module._gpu_cache = None
         self.addCleanup(setattr, metrics_module, "_metrics", None)
+        self.addCleanup(setattr, metrics_module, "_gpu_cache", None)
 
     def test_disabled_returns_empty(self):
         with mock.patch.object(metrics_module, "observability_enabled", return_value=False):
@@ -161,7 +163,7 @@ class MetricsTests(unittest.TestCase):
         self.assertIn(("labels", ("http",)), metrics["throttle"].observations)
         self.assertIn(("inc", 1), metrics["throttle"].observations)
         # HTTP response codes are a separate vocabulary from node outcomes.
-        self.assertIn(("labels", ("POST", "503")), metrics["http_requests"].observations)
+        self.assertIn(("labels", ("POST", "503", "unknown")), metrics["http_requests"].observations)
         self.assertIn(("inc", 1), metrics["http_requests"].observations)
 
     def test_otel_meter_mirrors_all_metrics_and_clears(self):
@@ -231,7 +233,7 @@ class MetricsTests(unittest.TestCase):
         )
         self.assertEqual(
             meter.instruments["agent_http_requests"].calls,
-            [("add", 1, {"method": "GET", "status": "200"})],
+            [("add", 1, {"method": "GET", "status": "200", "route": "unknown"})],
         )
         self.assertEqual(
             meter.instruments["agent_http_request_duration"].calls,
@@ -266,6 +268,10 @@ class MetricsTests(unittest.TestCase):
         metrics_module.record_otel_span_outcome("agent.plan", "error", 0.2)
 
     def test_register_process_metrics_covers_psutil_and_fallbacks(self):
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
         created: dict[str, list] = {}
 
         class _Meter:
@@ -275,12 +281,19 @@ class MetricsTests(unittest.TestCase):
             def create_observable_counter(self, name: str, callbacks=None, **kwargs) -> None:
                 created[name] = list(callbacks or [])
 
-        fake_otel_metrics = SimpleNamespace(Observation=lambda value: ("obs", value))
+        fake_otel_metrics = SimpleNamespace(
+            Observation=lambda value, attrs=None: ("obs", value) if attrs is None else ("obs", value, attrs),
+        )
         fake_proc = SimpleNamespace(
             memory_info=lambda: SimpleNamespace(rss=123456),
             cpu_times=lambda: SimpleNamespace(user=1.25, system=0.75),
+            num_threads=lambda: 7,
+            num_fds=lambda: 42,
         )
-        fake_psutil = SimpleNamespace(Process=lambda: fake_proc)
+        fake_psutil = SimpleNamespace(
+            Process=lambda: fake_proc,
+            disk_io_counters=lambda: SimpleNamespace(read_bytes=100, write_bytes=200),
+        )
 
         with mock.patch.dict(
             sys.modules,
@@ -289,26 +302,264 @@ class MetricsTests(unittest.TestCase):
             metrics_module.register_process_metrics(_Meter())
         self.assertEqual(created, {})
 
-        with mock.patch.dict(
-            sys.modules,
-            {"opentelemetry.metrics": fake_otel_metrics, "psutil": None},
-        ):
-            metrics_module.register_process_metrics(_Meter())
-        self.assertEqual(set(created), {"agent_process_uptime"})
-        self.assertGreaterEqual(created["agent_process_uptime"][0](None)[0][1], 0.0)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_dir = Path(tmpdir)
+            cache_dir = data_dir / "Cache"
+            cache_dir.mkdir()
+            (cache_dir / "checkpoints.sqlite").write_bytes(b"1234")
+            metrics_module._gpu_cache = None
+            with (
+                mock.patch.dict(
+                    sys.modules,
+                    {"opentelemetry.metrics": fake_otel_metrics, "psutil": None},
+                ),
+                mock.patch.object(metrics_module, "resolve_tool_binary", return_value=None),
+            ):
+                metrics_module.register_process_metrics(_Meter(), data_dir=data_dir, cache_dir=cache_dir)
+                self.assertEqual(
+                    set(created),
+                    {
+                        "agent_process_uptime",
+                        "agent_gpu_memory_used",
+                        "agent_gpu_memory_total",
+                        "agent_gpu_utilization_ratio",
+                        "agent_gpu_temperature",
+                        "agent_gpu_power",
+                        "agent_disk_total",
+                        "agent_disk_used",
+                        "agent_disk_free",
+                        "agent_storage_file",
+                    },
+                )
+                self.assertGreaterEqual(created["agent_process_uptime"][0](None)[0][1], 0.0)
+                self.assertEqual(created["agent_gpu_memory_used"][0](None), [])
+                self.assertGreater(created["agent_disk_total"][0](None)[0][1], 0)
+                storage_obs = dict((attrs["store"], val) for _tag, val, attrs in created["agent_storage_file"][0](None))
+                self.assertEqual(storage_obs["checkpoints"], 4)
+                self.assertEqual(storage_obs["memory"], 0)
 
-        created.clear()
-        with mock.patch.dict(
-            sys.modules,
-            {"opentelemetry.metrics": fake_otel_metrics, "psutil": fake_psutil},
+            created.clear()
+            with (
+                mock.patch.dict(
+                    sys.modules,
+                    {"opentelemetry.metrics": fake_otel_metrics, "psutil": fake_psutil},
+                ),
+                mock.patch.object(metrics_module, "resolve_tool_binary", return_value="nvidia-smi"),
+                mock.patch.object(
+                    metrics_module.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(
+                        [],
+                        0,
+                        stdout="0, RTX 3050, 1024, 6144, 50, 42, 12.5\n",
+                        stderr="",
+                    ),
+                ),
+            ):
+                metrics_module._gpu_cache = None
+                metrics_module.register_process_metrics(_Meter(), data_dir=data_dir, cache_dir=cache_dir)
+                self.assertEqual(
+                    set(created),
+                    {
+                        "agent_process_uptime",
+                        "agent_gpu_memory_used",
+                        "agent_gpu_memory_total",
+                        "agent_gpu_utilization_ratio",
+                        "agent_gpu_temperature",
+                        "agent_gpu_power",
+                        "agent_disk_total",
+                        "agent_disk_used",
+                        "agent_disk_free",
+                        "agent_storage_file",
+                        "agent_disk_read",
+                        "agent_disk_write",
+                        "agent_process_resident_memory",
+                        "agent_process_cpu",
+                        "agent_process_threads",
+                        "agent_process_open_fds",
+                    },
+                )
+                self.assertEqual(created["agent_process_resident_memory"][0](None), [("obs", 123456)])
+                self.assertEqual(created["agent_process_cpu"][0](None), [("obs", 2.0)])
+                self.assertEqual(created["agent_process_threads"][0](None), [("obs", 7)])
+                self.assertEqual(created["agent_process_open_fds"][0](None), [("obs", 42)])
+                self.assertEqual(created["agent_disk_read"][0](None), [("obs", 100)])
+                self.assertEqual(created["agent_disk_write"][0](None), [("obs", 200)])
+                self.assertEqual(
+                    created["agent_gpu_memory_used"][0](None),
+                    [("obs", 1024.0 * 1024 * 1024, {"gpu": "0", "name": "RTX 3050"})],
+                )
+                self.assertEqual(
+                    created["agent_gpu_utilization_ratio"][0](None),
+                    [("obs", 0.5, {"gpu": "0", "name": "RTX 3050"})],
+                )
+                self.assertEqual(
+                    created["agent_gpu_temperature"][0](None),
+                    [("obs", 42.0, {"gpu": "0", "name": "RTX 3050"})],
+                )
+                self.assertEqual(
+                    created["agent_gpu_power"][0](None),
+                    [("obs", 12.5, {"gpu": "0", "name": "RTX 3050"})],
+                )
+
+    def test_gpu_disk_and_fd_edge_cases(self):
+        import subprocess
+        from pathlib import Path
+
+        obs = lambda value, attrs=None: ("obs", value) if attrs is None else ("obs", value, attrs)  # noqa: E731
+        self.assertIsNone(metrics_module._parse_optional_float("N/A"))
+        self.assertIsNone(metrics_module._parse_optional_float("not-a-float"))
+        self.assertEqual(metrics_module._parse_optional_float("12.5"), 12.5)
+        self.assertIsNone(metrics_module._parse_nvidia_smi_line("bad,line"))
+        parsed_na = metrics_module._parse_nvidia_smi_line("0, GPU, N/A, N/A, N/A, N/A, N/A")
+        if parsed_na is None:
+            self.fail("Expected parsed GPU row with N/A fields")
+        self.assertIsNone(parsed_na["memory_used_bytes"])
+        self.assertIsNone(parsed_na["utilization_ratio"])
+
+        now = metrics_module.time.monotonic()
+        metrics_module._gpu_cache = (now, [{"gpu": "0", "name": "X", "memory_used_bytes": None}])
+        self.assertEqual(len(metrics_module._probe_nvidia_gpus(now=now + 5.0)), 1)
+        self.assertEqual(metrics_module._gpu_observations(obs, "memory_used_bytes"), [])
+
+        with (
+            mock.patch.object(metrics_module, "resolve_tool_binary", return_value="nvidia-smi"),
+            mock.patch.object(metrics_module.subprocess, "run", side_effect=subprocess.TimeoutExpired("nvidia-smi", 2)),
         ):
-            metrics_module.register_process_metrics(_Meter())
+            self.assertEqual(metrics_module._probe_nvidia_gpus(now=now + 100.0), [])
+
+        with (
+            mock.patch.object(metrics_module, "resolve_tool_binary", return_value="nvidia-smi"),
+            mock.patch.object(
+                metrics_module.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 1, stdout="", stderr="err"),
+            ),
+        ):
+            self.assertEqual(metrics_module._probe_nvidia_gpus(now=now + 200.0), [])
+
+        with (
+            mock.patch.object(metrics_module, "resolve_tool_binary", return_value="nvidia-smi"),
+            mock.patch.object(
+                metrics_module.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 0, stdout="too,short\n0,G,1,2,3,4,5\n", stderr=""),
+            ),
+        ):
+            rows = metrics_module._probe_nvidia_gpus(now=now + 300.0)
+            self.assertEqual(len(rows), 1)
+        metrics_module._gpu_cache = None
+
+        with mock.patch.object(metrics_module.shutil, "disk_usage", side_effect=OSError("boom")):
+            self.assertEqual(metrics_module._disk_usage_observations(obs, Path("."), "total"), [])
+
+        class _Meter:
+            def __init__(self) -> None:
+                self.counters: dict[str, list] = {}
+                self.gauges: dict[str, list] = {}
+
+            def create_observable_gauge(self, name: str, callbacks=None, **kwargs) -> None:
+                self.gauges[name] = list(callbacks or [])
+
+            def create_observable_counter(self, name: str, callbacks=None, **kwargs) -> None:
+                self.counters[name] = list(callbacks or [])
+
+        meter = _Meter()
+        with mock.patch("ai_assistant.config.paths.get_paths", side_effect=OSError("no paths")):
+            self.assertEqual(metrics_module._default_storage_paths(), (None, None))
+            metrics_module._register_disk_metrics(
+                meter,
+                obs,
+                psutil_module=SimpleNamespace(disk_io_counters=lambda: None),
+            )
+        self.assertEqual(meter.counters["agent_disk_read"][0](None), [])
+        self.assertEqual(meter.gauges, {})
+
+        with mock.patch("ai_assistant.config.paths.get_paths", return_value=SimpleNamespace(data_dir=Path("d"), cache_dir=Path("c"))):
+            self.assertEqual(metrics_module._default_storage_paths(), (Path("d"), Path("c")))
+
+        self.assertEqual(metrics_module._open_descriptor_count(SimpleNamespace(num_handles=lambda: 9)), 9)
+        self.assertIsNone(metrics_module._open_descriptor_count(SimpleNamespace()))
+
+        # Exercise streaming token usage estimation branches.
+        from ai_assistant.agents import completion as completion_module
+
         self.assertEqual(
-            set(created),
-            {"agent_process_uptime", "agent_process_resident_memory", "agent_process_cpu"},
+            completion_module._stream_token_usage({"prompt_tokens": 11, "completion_tokens": 7}, [], ""),
+            (11, 7),
         )
-        self.assertEqual(created["agent_process_resident_memory"][0](None), [("obs", 123456)])
-        self.assertEqual(created["agent_process_cpu"][0](None), [("obs", 2.0)])
+        self.assertEqual(
+            completion_module._stream_token_usage({"prompt_tokens": 0, "completion_tokens": 0}, [], ""),
+            (0, 0),
+        )
+        self.assertEqual(
+            completion_module._stream_token_usage(None, [{"content": "abcd"}], "abcdefgh"),
+            (1, 2),
+        )
+        self.assertEqual(
+            completion_module._stream_token_usage(None, [{"content": ""}], "abcd"),
+            (0, 1),
+        )
+        self.assertEqual(
+            completion_module._stream_token_usage(None, [], ""),
+            (0, 0),
+        )
+        recorded_stream: list[tuple[int, int]] = []
+        fake_runtime = SimpleNamespace(
+            llm=SimpleNamespace(
+                generate=lambda **_kwargs: iter([
+                    {"choices": [{"delta": {"content": "hi"}}]},
+                    {"choices": [{"delta": {"content": ""}}], "usage": {"prompt_tokens": 9, "completion_tokens": 3}},
+                ]),
+            ),
+        )
+        out = completion_module.streaming_text_completion(
+            [{"role": "user", "content": "hello"}],
+            max_tokens=16,
+            temperature=0.0,
+            llm_runtime=fake_runtime,
+            backend_mode_fn=lambda: "llama_cpp",
+            openai_compatible_fn=lambda *_a, **_kw: {},
+            record_token_usage_fn=lambda i, o: recorded_stream.append((i, o)),
+            delta_sink=lambda _d: None,
+            cancel_checker=lambda: False,
+        )
+        self.assertEqual(out, "hi")
+        self.assertEqual(recorded_stream, [(9, 3)])
+
+        recorded_empty: list[tuple[int, int]] = []
+        fake_empty_runtime = SimpleNamespace(
+            llm=SimpleNamespace(generate=lambda **_kwargs: iter([])),
+        )
+        completion_module.streaming_text_completion(
+            [{"role": "user", "content": "hello"}],
+            max_tokens=16,
+            temperature=0.0,
+            llm_runtime=fake_empty_runtime,
+            backend_mode_fn=lambda: "llama_cpp",
+            openai_compatible_fn=lambda *_a, **_kw: {},
+            record_token_usage_fn=lambda i, o: recorded_empty.append((i, o)),
+            delta_sink=lambda _d: None,
+            cancel_checker=lambda: False,
+        )
+        self.assertEqual(recorded_empty, [])
+
+        fake_otel = SimpleNamespace(Observation=obs)
+        fake_proc_no_fd = SimpleNamespace(
+            memory_info=lambda: SimpleNamespace(rss=1),
+            cpu_times=lambda: SimpleNamespace(user=0.0, system=0.0),
+            num_threads=lambda: 1,
+        )
+        meter2 = _Meter()
+        with (
+            mock.patch.dict(
+                sys.modules,
+                {"opentelemetry.metrics": fake_otel, "psutil": SimpleNamespace(Process=lambda: fake_proc_no_fd, disk_io_counters=lambda: None)},
+            ),
+            mock.patch.object(metrics_module, "_default_storage_paths", return_value=(None, None)),
+        ):
+            metrics_module.register_process_metrics(meter2)
+            self.assertEqual(meter2.gauges["agent_process_open_fds"][0](None), [])
 
 
 class LatencyQuantileTests(unittest.TestCase):

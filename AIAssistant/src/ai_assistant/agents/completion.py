@@ -335,6 +335,27 @@ def _visible_stream_delta(chunk: Any, text_filter: _VisibleTextFilter) -> str:
     return text_filter.feed(delta)
 
 
+def _estimate_tokens_approx(text: str) -> int:
+    """Rough char-based fallback when a streaming backend omits ``usage``."""
+    return (len(text) + 3) // 4 if text else 0
+
+
+def _stream_token_usage(
+    chunk_usage: dict[str, Any] | None,
+    messages: list[dict[str, Any]],
+    output_text: str,
+) -> tuple[int, int]:
+    if isinstance(chunk_usage, dict):
+        in_tok = int(chunk_usage.get("prompt_tokens", 0) or 0)
+        out_tok = int(chunk_usage.get("completion_tokens", 0) or 0)
+        if in_tok or out_tok:
+            return in_tok, out_tok
+    if not output_text:
+        return 0, 0
+    prompt_chars = sum(len(str(msg.get("content", ""))) for msg in messages)
+    return (prompt_chars + 3) // 4 if prompt_chars else 0, _estimate_tokens_approx(output_text)
+
+
 def streaming_text_completion(
     messages: list[dict[str, Any]],
     max_tokens: int,
@@ -398,6 +419,7 @@ def streaming_text_completion(
             record_llm_ttft("streaming", time.monotonic() - llm_started)
 
     stream: Any = None
+    stream_usage: dict[str, Any] | None = None
     try:
         stream = backend.generate(
             messages=response_messages,
@@ -407,6 +429,8 @@ def streaming_text_completion(
             stream=True,
         )
         for chunk in stream:
+            if isinstance(chunk, dict) and isinstance(chunk.get("usage"), dict):
+                stream_usage = chunk["usage"]
             if cancel_checker():
                 break
             visible = _visible_stream_delta(chunk, text_filter)
@@ -427,6 +451,9 @@ def streaming_text_completion(
         close = getattr(stream, "close", None)
         if callable(close):
             close()
+        in_tok, out_tok = _stream_token_usage(stream_usage, response_messages, "".join(parts))
+        if in_tok or out_tok:
+            record_token_usage_fn(in_tok, out_tok)
         record_llm_request("streaming", llm_ok, time.monotonic() - llm_started)
     return "".join(parts)
 

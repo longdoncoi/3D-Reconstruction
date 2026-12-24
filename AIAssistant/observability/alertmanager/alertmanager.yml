@@ -1,0 +1,25 @@
+# Alertmanager configuration (loopback-safe default).
+# Before deploying outside loopback, replace the `default-null` receiver with
+# your webhook, Slack, email, or PagerDuty receiver (inject secrets via env or
+# mounted files — never commit credentials).
+route:
+  group_by: ["alertname", "service_name", "severity"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: default-null
+
+inhibit_rules:
+  - source_matchers:
+      - severity="critical"
+    target_matchers:
+      - severity="warning"
+    equal: ["alertname", "service_name"]
+
+receivers:
+  - name: default-null
+  # Example webhook receiver for production:
+  # - name: ops-webhook
+  #   webhook_configs:
+  #     - url: "https://alerts.example.internal/webhook"
+  #       send_resolved: true

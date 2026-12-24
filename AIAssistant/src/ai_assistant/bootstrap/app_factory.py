@@ -148,6 +148,7 @@ class HttpMetricsMiddleware:
                 record_http_request(
                     method,
                     int(message["status"]),
+                    _route_template(scope),
                 )
             await send(message)
 

@@ -1,12 +1,16 @@
 # Standalone observability stack for AIAssistant (works with desktop-local server
 # on localhost:4318 OR alongside compose.yaml + compose.observability.app.yaml):
 #   otel-collector -> {Prometheus (metrics), Loki (logs), Jaeger (traces)} -> Grafana
+#                                 └─► Alertmanager
 #
 # Desktop-local mode (Qt/Python server running on host):
 #   docker compose -f compose.observability.yaml up -d
 #
 # Full-container mode (ai-assistant also running in Docker):
 #   docker compose -f compose.yaml -f compose.observability.yaml -f compose.observability.app.yaml up -d
+#
+# Linux host/container/GPU exporters (adds node-exporter, cadvisor, optional GPU profile):
+#   docker compose -f compose.yaml -f compose.observability.yaml -f compose.observability.app.yaml -f compose.observability.linux.yaml up -d
 #
 # Every host-published port is bound to 127.0.0.1 only.
 
@@ -57,13 +61,40 @@ services:
         max-size: 10m
         max-file: "3"
 
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    ports:
+      - "127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"
+    networks:
+      - ai_local
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9093/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
   prometheus:
     image: prom/prometheus:v3.2.1
     restart: unless-stopped
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
-      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION_TIME:-15d}
+      - --storage.tsdb.retention.size=${PROMETHEUS_RETENTION_SIZE:-5GB}
       - --web.enable-lifecycle
       - --enable-feature=exemplar-storage
     volumes:
@@ -74,6 +105,7 @@ services:
       - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
     depends_on:
       - otel-collector
+      - alertmanager
     networks:
       - ai_local
     security_opt:
@@ -144,6 +176,7 @@ services:
         max-file: "3"
 
 volumes:
+  alertmanager_data:
   prometheus_data:
   loki_data:
   grafana_data:

@@ -865,8 +865,8 @@ MUTANTS: tuple[Mutant, ...] = (
     ),
     Mutant(
         "src/ai_assistant/observability/metrics.py",
-        '        metrics["http_requests"].labels(method.upper(), str(status_code)).inc()',
-        '        metrics["http_requests"].labels(method.upper(), "success").inc()',
+        '        metrics["http_requests"].labels(method_upper, str(status_code), route).inc()',
+        '        metrics["http_requests"].labels(method_upper, "success", route).inc()',
         ("tests.unit.test_observability",),
         "the HTTP counter reuses node outcomes instead of real status codes",
     ),

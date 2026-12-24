@@ -291,14 +291,14 @@ def configure_otlp_metrics() -> bool:
         "FAILURE",
         None,
     )
-    exporter = _ResilientOtlpExporter(
+    exporter: Any = _ResilientOtlpExporter(
         OTLPMetricExporter(endpoint=endpoint),
         endpoint,
         failure_result=failure_result,
         signal_name="metrics",
     )
     reader = metrics_export.PeriodicExportingMetricReader(
-        exporter,  # type: ignore[arg-type]
+        exporter,
         export_interval_millis=_OTEL_METRIC_EXPORT_INTERVAL_MILLIS,
     )
     views = _build_histogram_views()
@@ -343,14 +343,14 @@ def configure_otlp_logging(root_logger: logging.Logger | None = None) -> bool:
         "FAILURE",
         None,
     )
-    exporter = _ResilientOtlpExporter(
+    exporter: Any = _ResilientOtlpExporter(
         OTLPLogExporter(endpoint=endpoint),
         endpoint,
         failure_result=failure_result,
         signal_name="logs",
     )
     provider = _build_provider(LoggerProvider, _build_otel_resource())
-    provider.add_log_record_processor(logs_export.BatchLogRecordProcessor(exporter))  # type: ignore[arg-type]
+    provider.add_log_record_processor(logs_export.BatchLogRecordProcessor(exporter))
     handler = LoggingHandler(level=logging.INFO, logger_provider=provider)
     target_logger = logging.getLogger() if root_logger is None else root_logger
     target_logger.addHandler(handler)

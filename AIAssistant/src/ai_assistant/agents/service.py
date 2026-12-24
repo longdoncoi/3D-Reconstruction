@@ -27,6 +27,7 @@ from ..domain.errors import ModelNotLoadedError, NotFoundError, ServiceUnavailab
 from ..domain.memory import conversation_turns, format_memory_block, merge_history
 from ..domain.parallel import PARALLEL_MAX_DEFAULT
 from ..domain.steps import Step, has_step_type
+from ..observability.metrics import record_throttle
 from ..orchestration.specialists.code import (
     CodingTaskContext,
     is_coding_task,
@@ -232,6 +233,7 @@ class AgentService:
         if slots is not None and not slots.acquire(blocking=False):
             # Backpressure: refuse immediately (503) instead of queueing behind
             # the single local model; the caller retries.
+            record_throttle("run_budget")
             msg = ("The agent run budget is exhausted; retry after a running "
                    "run finishes (AGENT_MAX_CONCURRENT_RUNS).")
             raise ServiceUnavailableError(msg)

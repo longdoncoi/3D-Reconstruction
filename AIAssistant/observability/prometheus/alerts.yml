@@ -1,4 +1,65 @@
 groups:
+  - name: ai-assistant-recording
+    interval: 30s
+    rules:
+      - record: ai_assistant:http_requests:rate5m
+        expr: sum by (service_name, route, status) (rate(agent_http_requests_total[5m]))
+
+      - record: ai_assistant:http_errors_5xx_ratio:5m
+        expr: |
+          sum by (service_name) (rate(agent_http_requests_total{status=~"5.."}[5m]))
+          /
+          clamp_min(sum by (service_name) (rate(agent_http_requests_total[5m])), 1e-9)
+
+      - record: ai_assistant:http_latency_p95_seconds:5m
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le, service_name) (
+              rate(agent_http_request_duration_seconds_bucket{route!~"/health|/livez|/readyz|unmatched"}[5m])
+            )
+          )
+
+      - record: ai_assistant:llm_error_ratio:5m
+        expr: |
+          sum by (service_name, mode) (rate(agent_llm_requests_total{outcome="error"}[5m]))
+          /
+          clamp_min(sum by (service_name, mode) (rate(agent_llm_requests_total[5m])), 1e-9)
+
+      - record: ai_assistant:tool_error_ratio:5m
+        expr: |
+          sum by (service_name, tool) (rate(agent_tool_calls_total{outcome="error"}[5m]))
+          /
+          clamp_min(sum by (service_name, tool) (rate(agent_tool_calls_total[5m])), 1e-9)
+
+      - record: ai_assistant:gpu_vram_usage_ratio
+        expr: |
+          (
+            agent_gpu_memory_used_bytes
+            /
+            clamp_min(agent_gpu_memory_total_bytes, 1)
+          )
+          or
+          (
+            DCGM_FI_DEV_FB_USED
+            /
+            clamp_min(DCGM_FI_DEV_FB_USED + DCGM_FI_DEV_FB_FREE, 1)
+          )
+
+      - record: ai_assistant:disk_free_ratio
+        expr: |
+          (
+            agent_disk_free_bytes{target="data"}
+            /
+            clamp_min(agent_disk_total_bytes{target="data"}, 1)
+          )
+          or
+          (
+            node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+            /
+            clamp_min(node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}, 1)
+          )
+
   - name: ai-assistant-slo
     rules:
       - alert: HighThrottleRate
@@ -8,7 +69,7 @@ groups:
           severity: warning
         annotations:
           summary: "High admission throttle rate on {{ $labels.surface }}"
-          description: "Requests refused by the admission governor exceed 0.5/s over 5m."
+          description: "Requests refused by the admission governor (429/503 run_budget) exceed 0.5/s over 5m."
 
       - alert: High503Rate
         expr: sum(rate(agent_http_requests_total{status="503"}[5m])) > 0.1
@@ -17,56 +78,100 @@ groups:
           severity: warning
         annotations:
           summary: "Elevated HTTP 503 overload responses"
-          description: "503 responses exceed 0.1/s over 5m; investigate run budget saturation."
+          description: "503 responses exceed 0.1/s over 5m; investigate run budget saturation or unloaded LLM."
 
       - alert: High5xxErrorRatio
         expr: |
-          sum(rate(agent_http_requests_total{status=~"5.."}[5m]))
-          /
-          clamp_min(sum(rate(agent_http_requests_total[5m])), 1e-9) > 0.01
+          (
+            sum(rate(agent_http_requests_total{status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(agent_http_requests_total[5m])), 1e-9) > 0.01
+          )
+          and sum(rate(agent_http_requests_total[5m])) > 0.05
         for: 5m
         labels:
           severity: critical
         annotations:
           summary: "AI Assistant 5xx error ratio above 1%"
-          description: "HTTP 5xx error ratio has exceeded 1% for 5 minutes."
+          description: "HTTP 5xx error ratio has exceeded 1% for 5 minutes (with active traffic > 0.05 req/s)."
+
+      - alert: HighProbeP95Latency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le, route) (rate(agent_http_request_duration_seconds_bucket{route=~"/health|/livez|/readyz"}[5m]))
+          ) > 0.5
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Slow health/readiness probe on {{ $labels.route }}"
+          description: "Probe p95 latency exceeded 500ms for 3 minutes."
 
       - alert: HighHttpP95Latency
         expr: |
           histogram_quantile(
             0.95,
-            sum by (le, route) (rate(agent_http_request_duration_seconds_bucket[5m]))
+            sum by (le, route) (rate(agent_http_request_duration_seconds_bucket{route!~"/health|/livez|/readyz|/v1/agent/execute|/v1/chat/completions|unmatched"}[5m]))
           ) > 10
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: "High HTTP p95 latency on {{ $labels.route }}"
-          description: "HTTP p95 latency exceeded 10s for 5 minutes."
+          description: "Non-agent HTTP p95 latency exceeded 10s for 5 minutes."
+
+      - alert: HighAgentP95Latency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le, route) (rate(agent_http_request_duration_seconds_bucket{route=~"/v1/agent/execute|/v1/chat/completions"}[5m]))
+          ) > 120
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High agentic/chat p95 latency on {{ $labels.route }}"
+          description: "Agent/chat p95 latency exceeded 120s for 5 minutes."
 
       - alert: HighToolErrorRate
         expr: |
-          sum by (tool) (rate(agent_tool_calls_total{outcome="error"}[5m]))
-          /
-          clamp_min(sum by (tool) (rate(agent_tool_calls_total[5m])), 1e-9) > 0.10
+          (
+            sum by (tool) (rate(agent_tool_calls_total{outcome="error"}[5m]))
+            /
+            clamp_min(sum by (tool) (rate(agent_tool_calls_total[5m])), 1e-9) > 0.10
+          )
+          and sum by (tool) (rate(agent_tool_calls_total[5m])) > 0.01
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: "High error ratio for tool {{ $labels.tool }}"
-          description: "Tool error ratio exceeded 10% over 5 minutes."
+          description: "Tool error ratio exceeded 10% over 5 minutes (with active calls > 0.01/s)."
 
       - alert: HighLlmErrorRate
         expr: |
-          sum by (mode) (rate(agent_llm_requests_total{outcome="error"}[5m]))
-          /
-          clamp_min(sum by (mode) (rate(agent_llm_requests_total[5m])), 1e-9) > 0.10
+          (
+            sum by (mode) (rate(agent_llm_requests_total{outcome="error"}[5m]))
+            /
+            clamp_min(sum by (mode) (rate(agent_llm_requests_total[5m])), 1e-9) > 0.10
+          )
+          and sum by (mode) (rate(agent_llm_requests_total[5m])) > 0.01
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: "High LLM completion error ratio in mode {{ $labels.mode }}"
-          description: "LLM error ratio exceeded 10% over 5 minutes."
+          description: "LLM error ratio exceeded 10% over 5 minutes (with active calls > 0.01/s)."
+
+      - alert: AIAssistantTelemetryAbsent
+        expr: absent(agent_process_uptime_seconds{service_name="ai-assistant"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "AI Assistant stopped exporting telemetry"
+          description: "No agent_process_uptime_seconds metric received for service_name=ai-assistant for 2 minutes."
 
       - alert: OTelCollectorDown
         expr: up{job="otel-collector-metrics"} == 0
@@ -88,3 +193,62 @@ groups:
         annotations:
           summary: "OpenTelemetry Collector failed to export telemetry"
           description: "One or more Collector exporters (Jaeger, Prometheus, or Loki) are dropping records."
+
+      - alert: OTelCollectorMemoryHigh
+        expr: otelcol_process_memory_rss > 320 * 1024 * 1024
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "OpenTelemetry Collector RSS approaching memory_limiter (400 MiB)"
+          description: "Collector RSS exceeded 320 MiB for 5 minutes."
+
+      - alert: OTelCollectorQueueHigh
+        expr: (otelcol_exporter_queue_size / clamp_min(otelcol_exporter_queue_capacity, 1)) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "OpenTelemetry Collector exporter queue saturation on {{ $labels.exporter }}"
+          description: "Exporter queue utilization exceeded 80% for 5 minutes."
+
+  - name: ai-assistant-infrastructure
+    rules:
+      - alert: HighGpuVramUsage
+        expr: ai_assistant:gpu_vram_usage_ratio > 0.90
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High GPU VRAM usage"
+          description: "GPU VRAM utilization exceeded 90% for 3 minutes; risk of OOM or CPU offload spike."
+
+      - alert: HighGpuTemperature
+        expr: (agent_gpu_temperature_celsius > 85) or (DCGM_FI_DEV_GPU_TEMP > 85)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High GPU temperature"
+          description: "GPU temperature exceeded 85°C for 2 minutes."
+
+      - alert: LowDiskSpace
+        expr: ai_assistant:disk_free_ratio < 0.15
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Low disk space (< 15% free)"
+          description: "Available disk space dropped below 15% for 5 minutes."
+
+      - alert: DiskFillingFast
+        expr: |
+          (predict_linear(agent_disk_free_bytes{target="data"}[6h], 24 * 3600) < 0)
+          or
+          (predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}[6h], 24 * 3600) < 0)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disk predicted to fill within 24 hours"
+          description: "Linear forecast based on the last 6h predicts disk exhaustion within 24 hours."

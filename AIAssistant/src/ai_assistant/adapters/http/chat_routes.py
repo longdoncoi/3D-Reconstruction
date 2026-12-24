@@ -19,6 +19,7 @@ from ...config.paths import attachment_roots
 from ...domain.context_budget import completion_token_budget, context_exhausted
 from ...domain.governance import scrub_pii
 from ...domain.specialists import Specialist
+from ...observability import record_llm_request, record_llm_ttft, record_token_usage
 from ...path_policy import (
     is_single_link_regular_file,
     open_verified_regular_file,
@@ -111,6 +112,9 @@ def _stream_chat_completion(
     visible = ""
     finish_reason = "stop"
     started = time.monotonic()
+    llm_ok = False
+    ttft_recorded = False
+    estimated_tokens = 0
     try:
         with llm_module.model_lease() as backend:
             if backend is None:
@@ -151,6 +155,9 @@ def _stream_chat_completion(
                 delta = snapshot[len(visible):] if snapshot.startswith(visible) else ""
                 visible = snapshot
                 if delta or snapshot:
+                    if delta and not ttft_recorded:
+                        ttft_recorded = True
+                        record_llm_ttft("chat_stream", time.monotonic() - started)
                     yield _sse({
                         "id": completion_id,
                         "object": "chat.completion.chunk",
@@ -164,6 +171,7 @@ def _stream_chat_completion(
             final_answer = chatbot_agent.clean_answer(
                 answer.strip(), chatbot_metadata, finish_reason,
             )
+            llm_ok = True
             yield _sse({
                 "id": completion_id,
                 "object": "chat.completion.chunk",
@@ -182,6 +190,11 @@ def _stream_chat_completion(
     except Exception as error:
         logger.exception("LLM streaming inference failed")
         yield _sse({"error": {"message": f"Inference error: {error}"}})
+    finally:
+        out_tokens = llm_module.estimate_tokens(answer) if answer else 0
+        if estimated_tokens or out_tokens:
+            record_token_usage(estimated_tokens, out_tokens)
+        record_llm_request("chat_stream", llm_ok, time.monotonic() - started)
     yield "data: [DONE]\n\n"
 
 
@@ -385,6 +398,9 @@ def build_chat_router(
                 completion_token_budget(llm_n_ctx, estimated_tokens),
             )
 
+            started = time.monotonic()
+            llm_ok = False
+            answer, finish_reason = "", "stop"
             try:
                 # Generation is serialized inside the backend that owns the
                 # single-threaded llama context; ``llm_lock`` only guards the
@@ -398,8 +414,6 @@ def build_chat_router(
                     if hasattr(backend, "generate")
                     else cast(Any, backend).create_chat_completion
                 )
-                started = time.monotonic()
-                answer, finish_reason = "", "stop"
                 for chunk in stream_fn(
                     messages=messages,
                     max_tokens=max_tokens,
@@ -410,6 +424,7 @@ def build_chat_router(
                     choice = chunk["choices"][0]
                     answer += choice.get("delta", {}).get("content", "")
                     finish_reason = choice.get("finish_reason") or finish_reason
+                llm_ok = True
                 llm_ms = (time.monotonic() - started) * 1000
             except Exception as error:
                 logger.exception("LLM inference failed")
@@ -417,6 +432,10 @@ def build_chat_router(
                     status_code=500,
                     detail=f"Inference error: {error}",
                 ) from error
+            finally:
+                out_tokens = llm_module.estimate_tokens(answer) if answer else 0
+                record_token_usage(estimated_tokens, out_tokens)
+                record_llm_request("chat", llm_ok, time.monotonic() - started)
 
             answer = answer.strip()
             answer = chatbot_agent.clean_answer(answer, chatbot_metadata, finish_reason)

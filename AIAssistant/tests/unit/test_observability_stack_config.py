@@ -27,7 +27,7 @@ class ObservabilityStackConfigTests(unittest.TestCase):
         compose = yaml.safe_load((ROOT / "compose.observability.yaml").read_text(encoding="utf-8"))
         app_overlay = yaml.safe_load((ROOT / "compose.observability.app.yaml").read_text(encoding="utf-8"))
         services = compose["services"]
-        for name in ("otel-collector", "prometheus", "loki", "jaeger", "grafana"):
+        for name in ("otel-collector", "prometheus", "alertmanager", "loki", "jaeger", "grafana"):
             self.assertIn(name, services)
         self.assertNotIn("ai-assistant", services)
 
@@ -38,13 +38,21 @@ class ObservabilityStackConfigTests(unittest.TestCase):
         self.assertEqual(ai_env["AGENT_OTLP_LOGS_ENDPOINT"], "http://otel-collector:4318/v1/logs")
         self.assertEqual(ai_env["OTEL_SERVICE_NAME"], "ai-assistant")
 
-        for name in ("otel-collector", "prometheus", "loki", "jaeger", "grafana"):
+        for name in ("otel-collector", "prometheus", "alertmanager", "loki", "jaeger", "grafana"):
             svc = services[name]
             self.assertIn("no-new-privileges:true", svc["security_opt"])
             for port in svc["ports"]:
                 self.assertTrue(str(port).startswith("127.0.0.1:"), f"{name} port not loopback: {port}")
 
         self.assertIn("--enable-feature=exemplar-storage", services["prometheus"]["command"])
+        self.assertTrue(
+            any("--storage.tsdb.retention.size=" in arg for arg in services["prometheus"]["command"])
+        )
+
+        linux_overlay = yaml.safe_load((ROOT / "compose.observability.linux.yaml").read_text(encoding="utf-8"))
+        for svc_name in ("node-exporter", "cadvisor", "dcgm-exporter"):
+            self.assertIn(svc_name, linux_overlay["services"])
+        self.assertEqual(linux_overlay["services"]["dcgm-exporter"]["profiles"], ["gpu"])
         self.assertTrue(
             any("/loki/rules:ro" in str(vol) for vol in services["loki"]["volumes"])
         )
@@ -80,24 +88,50 @@ class ObservabilityStackConfigTests(unittest.TestCase):
     def test_prometheus_scrapes_collector_and_loads_slo_alerts(self) -> None:
         prom = yaml.safe_load((OBS / "prometheus" / "prometheus.yml").read_text(encoding="utf-8"))
         self.assertIn("/etc/prometheus/alerts.yml", prom["rule_files"])
+        self.assertEqual(
+            prom["alerting"]["alertmanagers"][0]["static_configs"][0]["targets"],
+            ["alertmanager:9093"],
+        )
         jobs = {job["job_name"]: job for job in prom["scrape_configs"]}
         self.assertIn("otel-collector-metrics", jobs)
         self.assertEqual(
             jobs["otel-collector-metrics"]["static_configs"][0]["targets"],
             ["otel-collector:8889"],
         )
+        self.assertEqual(
+            jobs["otel-collector-metrics"]["metric_relabel_configs"][0]["action"],
+            "labeldrop",
+        )
+
+        prom_linux = yaml.safe_load((OBS / "prometheus" / "prometheus.linux.yml").read_text(encoding="utf-8"))
+        linux_jobs = {job["job_name"] for job in prom_linux["scrape_configs"]}
+        for job_name in ("node-exporter", "cadvisor", "dcgm-exporter"):
+            self.assertIn(job_name, linux_jobs)
 
         alerts = yaml.safe_load((OBS / "prometheus" / "alerts.yml").read_text(encoding="utf-8"))
-        rules = {rule["alert"]: rule for rule in alerts["groups"][0]["rules"]}
+        groups = {g["name"]: g for g in alerts["groups"]}
+        for group_name in ("ai-assistant-recording", "ai-assistant-slo", "ai-assistant-infrastructure"):
+            self.assertIn(group_name, groups)
+
+        records = {rule["record"] for rule in groups["ai-assistant-recording"]["rules"]}
+        for record_name in ("ai_assistant:gpu_vram_usage_ratio", "ai_assistant:disk_free_ratio"):
+            self.assertIn(record_name, records)
+
+        rules = {rule["alert"]: rule for rule in groups["ai-assistant-slo"]["rules"]}
         for alert_name in (
             "HighThrottleRate",
             "High503Rate",
             "High5xxErrorRatio",
+            "HighProbeP95Latency",
             "HighHttpP95Latency",
+            "HighAgentP95Latency",
             "HighToolErrorRate",
             "HighLlmErrorRate",
+            "AIAssistantTelemetryAbsent",
             "OTelCollectorDown",
             "OTelCollectorExportFailures",
+            "OTelCollectorMemoryHigh",
+            "OTelCollectorQueueHigh",
         ):
             self.assertIn(alert_name, rules)
         self.assertIn("agent_http_throttled_total", rules["HighThrottleRate"]["expr"])
@@ -107,6 +141,14 @@ class ObservabilityStackConfigTests(unittest.TestCase):
         self.assertIn("agent_tool_calls_total", rules["HighToolErrorRate"]["expr"])
         self.assertIn("agent_llm_requests_total", rules["HighLlmErrorRate"]["expr"])
         self.assertIn("otelcol_exporter_send_failed_spans[5m]", rules["OTelCollectorExportFailures"]["expr"])
+
+        infra_rules = {rule["alert"]: rule for rule in groups["ai-assistant-infrastructure"]["rules"]}
+        for alert_name in ("HighGpuVramUsage", "HighGpuTemperature", "LowDiskSpace", "DiskFillingFast"):
+            self.assertIn(alert_name, infra_rules)
+
+        am_cfg = yaml.safe_load((OBS / "alertmanager" / "alertmanager.yml").read_text(encoding="utf-8"))
+        self.assertIn("route", am_cfg)
+        self.assertIn("receivers", am_cfg)
 
     def test_loki_enables_structured_metadata_and_retention(self) -> None:
         loki = yaml.safe_load((OBS / "loki" / "loki-config.yaml").read_text(encoding="utf-8"))
@@ -189,6 +231,15 @@ class ObservabilityStackConfigTests(unittest.TestCase):
             "agent_step_action_guard_total",
             "agent_process_resident_memory_bytes",
             "agent_process_cpu_seconds_total",
+            "agent_process_threads",
+            "agent_process_open_fds",
+            "agent_gpu_memory_used_bytes",
+            "agent_gpu_temperature_celsius",
+            "agent_disk_free_bytes",
+            "agent_storage_file_bytes",
+            "agent_disk_read_bytes_total",
+            "prometheus_tsdb_head_chunks_storage_size_bytes",
+            "otelcol_process_memory_rss",
             "otelcol_exporter_send_failed_spans[5m]",
             "otelcol_exporter_queue_size",
             '{service_name=~"$service"}',
