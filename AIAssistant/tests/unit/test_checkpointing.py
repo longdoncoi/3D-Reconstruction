@@ -629,6 +629,51 @@ class LegacyMigrationAndPathResolutionTests(unittest.TestCase):
             )
             self.assertEqual(resolved, ai_root.resolve() / "Cache" / "checkpoint.sql")
 
+    def test_migrate_legacy_checkpoint_leaves_existing_target_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            previous = Path.cwd()
+            os.chdir(root)
+            try:
+                legacy = root / "Cache" / "checkpoint.sql"
+                legacy.parent.mkdir(parents=True, exist_ok=True)
+                legacy.write_bytes(b"legacy")
+                target = root / "data" / "AIAssistant" / "Cache" / "checkpoint.sql"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"current")
+
+                cp_module._migrate_legacy_checkpoint(target)
+
+                self.assertEqual(target.read_bytes(), b"current")
+                self.assertTrue(legacy.exists())
+            finally:
+                os.chdir(previous)
+
+    def test_resolve_app_data_checkpoint_adds_and_strips_aiassistant_prefix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "data"
+            root.mkdir()
+            with mock.patch.object(cp_module, "_migrate_legacy_checkpoint") as migrate:
+                resolved = cp_module._resolve_app_data_checkpoint(
+                    Path("AIAssistant/Cache/checkpoint.sql"), str(root),
+                )
+            expected = root.resolve() / "AIAssistant" / "Cache" / "checkpoint.sql"
+            self.assertEqual(resolved, expected)
+            migrate.assert_called_once_with(expected)
+
+    def test_resolve_checkpoint_path_honours_app_data_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "data"
+            root.mkdir()
+            with (
+                mock.patch.dict(os.environ, {"APP_DATA_DIR": str(root)}),
+                mock.patch.object(cp_module, "_migrate_legacy_checkpoint") as migrate,
+            ):
+                resolved = cp_module._resolve_checkpoint_path("Cache/checkpoint.sql")
+            expected = root.resolve() / "AIAssistant" / "Cache" / "checkpoint.sql"
+            self.assertEqual(Path(resolved), expected)
+            migrate.assert_called_once_with(expected)
+
     def test_resolve_checkpoint_path_prefixes_aiassistant_from_repo_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo_root = Path(tmp)
