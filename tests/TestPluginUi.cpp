@@ -19,6 +19,8 @@
 #include "core/AtRestCipher.h"
 
 #include "AIAssistantRibbonUI.h"
+#include "AgentTaskProgress.h"
+#include "AgentTaskProgressWidget.h"
 #include "AIProcessorPlugin.h"
 #include "AIProcessorRibbonUI.h"
 #include "AITrainDockWidget.h"
@@ -74,6 +76,8 @@ private slots:
     void theThinkingIndicatorIsNotDuplicatedWhenAgentIsRunning();
     void theAgentTraceRendersStepAnswersWhileInProgress();
     void theAgentTraceSuppressesDuplicateStepAnswersWhenFinalAnswerArrives();
+    void agentTaskProgressTracksCompletedRunningAndPending();
+    void agentTaskProgressWidgetUpdatesAndToggles();
 };
 
 namespace {
@@ -1191,6 +1195,91 @@ void TestPluginUi::theAgentTraceSuppressesDuplicateStepAnswersWhenFinalAnswerArr
     QVERIFY2(html.contains(QStringLiteral("kết quả rag_search")),
              "final answer containing the RAG search result must be visible");
     QCOMPARE(html.count(QStringLiteral("kết quả rag_search")), 1);
+}
+
+void TestPluginUi::agentTaskProgressTracksCompletedRunningAndPending()
+{
+    QJsonArray steps;
+    steps.append(stepOf("plan", {{"steps", QJsonArray{
+        QStringLiteral("Sync deps"),
+        QStringLiteral("Apply fixes"),
+        QStringLiteral("Verify tests"),
+    }}}));
+    steps.append(stepOf("reflection", {
+        {"tool", QStringLiteral("run_command")},
+        {"plan_step_index", 0},
+        {"result", QJsonObject{{"passed", true}}},
+    }));
+    steps.append(stepOf("tool_call", {
+        {"tool", QStringLiteral("patch_file")},
+        {"plan_step_index", 1},
+    }));
+
+    QJsonObject runningEnvelope;
+    runningEnvelope["status"] = QStringLiteral("running");
+    runningEnvelope["steps"] = steps;
+
+    const AgentTaskProgress::State running = AgentTaskProgress::fromEnvelope(runningEnvelope, true);
+    QVERIFY(running.hasPlan());
+    QCOMPARE(running.items.size(), 3);
+    QCOMPARE(running.completedCount, 1);
+    QCOMPARE(running.inProgressIndex, 1);
+    QCOMPARE(running.items.at(0).status, AgentTaskProgress::StepStatus::Completed);
+    QCOMPARE(running.items.at(1).status, AgentTaskProgress::StepStatus::InProgress);
+    QCOMPARE(running.items.at(2).status, AgentTaskProgress::StepStatus::Pending);
+    QCOMPARE(running.activeTitle(), QStringLiteral("Apply fixes"));
+
+    // Clean completion marks every plan item completed.
+    QJsonObject doneEnvelope = runningEnvelope;
+    doneEnvelope["status"] = QStringLiteral("completed");
+    const AgentTaskProgress::State done = AgentTaskProgress::fromEnvelope(doneEnvelope, false);
+    QVERIFY(done.allCompleted());
+    QCOMPARE(done.completedCount, 3);
+    QCOMPARE(done.inProgressIndex, -1);
+
+    // Inline chat history renders checkmark, running dot icon, and pending circle.
+    PluginMock::AppContext context(QDir::tempPath());
+    QTextBrowser browser;
+    QList<ChatMessage> history;
+    history.append(makeMessage(ChatRole::AgentTrace,
+                               QString::fromUtf8(QJsonDocument(runningEnvelope).toJson(QJsonDocument::Compact))));
+    ChatMessageRenderer::renderChatHistory(&browser, &context, history, true, -1);
+    const QString html = browser.toHtml();
+    QVERIFY(html.contains(QStringLiteral("Sync deps")));
+    QVERIFY(html.contains(QStringLiteral("Apply fixes")));
+    QVERIFY(html.contains(QStringLiteral("Verify tests")));
+    QVERIFY(html.contains(QChar(0x2713)));
+    QVERIFY(html.contains(QChar(0x283F)));
+    QVERIFY(html.contains(QChar(0x25CB)));
+}
+
+void TestPluginUi::agentTaskProgressWidgetUpdatesAndToggles()
+{
+    PluginMock::AppContext context(QDir::tempPath());
+    AgentTaskProgressWidget widget(&context);
+    QVERIFY(widget.isHidden());
+
+    AgentTaskProgress::State state;
+    state.isRunning = true;
+    state.items.append({QStringLiteral("Step A"), AgentTaskProgress::StepStatus::Completed});
+    state.items.append({QStringLiteral("Step B"), AgentTaskProgress::StepStatus::InProgress});
+    state.items.append({QStringLiteral("Step C"), AgentTaskProgress::StepStatus::Pending});
+    state.completedCount = 1;
+    state.inProgressIndex = 1;
+
+    widget.updateState(state, 95'000);
+    QVERIFY(!widget.isHidden());
+    QCOMPARE(widget.stepCount(), 3);
+    QCOMPARE(widget.completedCount(), 1);
+    QCOMPARE(widget.summaryText(), QStringLiteral("Step B"));
+    QCOMPARE(widget.elapsedText(), QStringLiteral("1m 35s"));
+    QVERIFY(widget.isExpanded());
+
+    widget.setExpanded(false);
+    QVERIFY(!widget.isExpanded());
+
+    widget.clear();
+    QVERIFY(widget.isHidden());
 }
 
 QTEST_MAIN(TestPluginUi)

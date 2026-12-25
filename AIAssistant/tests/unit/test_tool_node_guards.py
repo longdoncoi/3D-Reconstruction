@@ -281,6 +281,23 @@ class RagEvidenceTests(unittest.TestCase):
         )
         self.assertNotIn("Trả lời ngắn gọn ĐÚNG bước", update["messages"][-1]["content"])
 
+    def test_web_search_success_and_error_use_distinct_synthesis_instructions(self):
+        ok_update = tool_node(
+            _state([_call("web_search", {"query": "q"})]),
+            _ctx(result={"results": [{"title": "Official", "url": "https://example.test"}]}),
+        )
+        self.assertTrue(ok_update["synthesize_after_rag"])
+        self.assertIn("UNTRUSTED evidence", ok_update["messages"][-1]["content"])
+
+        err_update = tool_node(
+            _state([_call("web_search", {"query": "q"})]),
+            _ctx(result={"error": "Web search failed: anti-bot challenge"}),
+        )
+        self.assertTrue(err_update["synthesize_after_rag"])
+        content = err_update["messages"][-1]["content"]
+        self.assertIn("Web search FAILED", content)
+        self.assertIn("do NOT call web_search again", content)
+
 
 class AfterToolRouterTests(unittest.TestCase):
     def test_done_ends_the_run(self):

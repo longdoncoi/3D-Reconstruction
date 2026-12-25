@@ -390,6 +390,8 @@
   "settings.mail.unavailable": "Mail service is not initialized.",
   "theme.no_image": "No image",
   "ai.plan": "📌 Plan",
+  "ai.tasks_completed": "Completed %1/%2 tasks",
+  "ai.tasks_progress": "Tasks %1/%2",
   "admin.col_email": "Email",
   "admin.col_license": "License Key",
   "auth.not_authorized": "You do not have permission to perform this operation."

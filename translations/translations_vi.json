@@ -390,6 +390,8 @@
   "settings.mail.unavailable": "Mail service chưa được khởi tạo.",
   "theme.no_image": "Chưa có ảnh",
   "ai.plan": "📌 Kế hoạch",
+  "ai.tasks_completed": "Đã hoàn thành %1/%2 tác vụ",
+  "ai.tasks_progress": "Tác vụ %1/%2",
   "admin.col_email": "Email",
   "admin.col_license": "License Key",
   "auth.not_authorized": "Bạn không có quyền thực hiện thao tác này."

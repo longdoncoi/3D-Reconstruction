@@ -22,8 +22,9 @@ from ai_assistant.tools.factory import create_tool_registry
 
 
 class _Response:
-    def __init__(self, payload: bytes) -> None:
+    def __init__(self, payload: bytes, headers: dict[str, str] | None = None) -> None:
         self.payload = payload
+        self.headers = headers or {}
 
     def __enter__(self) -> "_Response":
         return self
@@ -156,14 +157,50 @@ class HtmlWebSearchClientTests(unittest.TestCase):
             self._settings(),
             lambda *_args, **_kwargs: _Response(challenge_html),
         )
-        with self.assertRaises(WebSearchChallengeError):
+        with self.assertRaises(WebSearchChallengeError) as challenge_ctx:
             challenge_client.search("query", max_results=1)
+        self.assertIn("anti-bot challenge", str(challenge_ctx.exception))
+        self.assertIn("AI_WEB_SEARCH_ENDPOINT", str(challenge_ctx.exception))
+
+        self.assertTrue(str(WebSearchDisabledError()))
+        self.assertTrue(str(WebSearchResponseTooLargeError()))
 
         empty_client = HtmlWebSearchClient(
             self._settings(),
             lambda *_args, **_kwargs: _Response(b"<html><body>No matches</body></html>"),
         )
         self.assertEqual(empty_client.search("query", max_results=1), [])
+
+    def test_searxng_json_endpoints_parse_normalized_results(self) -> None:
+        payload = (
+            b'{"results": ['
+            b'"not-a-dict", '
+            b'{"title": "", "url": "https://skip.example", "content": "ignored"}, '
+            b'{"title": "Official", "url": "https://official.example", "content": " Price 100 "}, '
+            b'{"title": "Fallback", "url": "https://fallback.example", "snippet": "Alt snippet"}'
+            b']}'
+        )
+        query_client = HtmlWebSearchClient(
+            WebSearchSettings(True, "https://searx.example/search?format=json", 4, 3, "test-agent"),
+            lambda *_args, **_kwargs: _Response(payload),
+        )
+        expected = [
+            {"title": "Official", "url": "https://official.example", "snippet": "Price 100"},
+            {"title": "Fallback", "url": "https://fallback.example", "snippet": "Alt snippet"},
+        ]
+        self.assertEqual(query_client.search("phone price", max_results=5), expected)
+
+        header_client = HtmlWebSearchClient(
+            self._settings(),
+            lambda *_args, **_kwargs: _Response(payload, {"Content-Type": "application/json; charset=utf-8"}),
+        )
+        self.assertEqual(header_client.search("phone price", max_results=1), expected[:1])
+
+        non_dict_client = HtmlWebSearchClient(
+            WebSearchSettings(True, "https://searx.example/search?format=json", 4, 3, "test-agent"),
+            lambda *_args, **_kwargs: _Response(b"[]"),
+        )
+        self.assertEqual(non_dict_client.search("phone price", max_results=3), [])
 
 
 class WebSearchToolTests(unittest.TestCase):
@@ -183,6 +220,8 @@ class WebSearchToolTests(unittest.TestCase):
         self.assertEqual(provider.calls, [("price contact [REDACTED_EMAIL]", 10)])
         failed = web_search_tool(_Provider(error=RuntimeError("offline")))({"query": "current price"})
         self.assertIn("offline", failed["error"])
+        bare_failed = web_search_tool(_Provider(error=RuntimeError()))({"query": "current price"})
+        self.assertEqual(bare_failed["error"], "Web search failed: RuntimeError")
 
 
 class WebSearchRoutingTests(unittest.TestCase):
@@ -297,6 +336,23 @@ class WebSearchRoutingTests(unittest.TestCase):
             "result": {"results": [{"title": "Official"}]},
         }
         self.assertIsNone(_forced_envelope(contract, None, [evidence_no_plan], 0))
+
+    def test_reason_preparation_yields_when_web_search_already_failed(self) -> None:
+        contract = {"mode": "web_search", "query": "current price"}
+        failed_step = {
+            "type": "tool_result", "tool": "web_search",
+            "plan_step_index": 0, "result": {"error": "Web search failed: challenge"},
+        }
+        directive = _directive_message("verify current price", contract, {}, [failed_step], 0)
+        self.assertIn("đã thất bại", directive["content"])
+        self.assertIn("KHÔNG gọi lại web_search", directive["content"])
+        self.assertIsNone(_forced_envelope(contract, "verify current price", [failed_step], 0))
+
+        failed_no_plan = {
+            "type": "tool_result", "tool": "web_search",
+            "result": {"error": "Web search failed: challenge"},
+        }
+        self.assertIsNone(_forced_envelope(contract, None, [failed_no_plan], 0))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,38 @@
+# Standalone local SearXNG service for AIAssistant web_search (loopback-only).
+#
+# Start:
+#   docker compose -f compose.search.yaml up -d
+#
+# Point AIAssistant at it via AIAssistant/.env:
+#   AI_WEB_SEARCH_ENABLED=1
+#   AI_WEB_SEARCH_ENDPOINT=http://127.0.0.1:8888/search?format=json
+#   SEARXNG_SECRET=<random-hex-secret>
+#
+# Bound to 127.0.0.1 only.
+
+name: 3d-reconstruction-ai-search
+
+services:
+  searxng:
+    image: searxng/searxng:latest
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?Set SEARXNG_SECRET in AIAssistant/.env}
+      SEARXNG_BASE_URL: http://127.0.0.1:${SEARXNG_PORT:-8888}/
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    ports:
+      - "127.0.0.1:${SEARXNG_PORT:-8888}:8080"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

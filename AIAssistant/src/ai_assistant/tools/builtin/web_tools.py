@@ -27,7 +27,8 @@ def web_search_tool(provider: WebSearchPort | None) -> Handler:
         try:
             results = provider.search(safe_query, max_results=max_results)
         except Exception as error:
-            return {"error": f"Web search failed: {error}"}
+            detail = str(error).strip() or type(error).__name__
+            return {"error": f"Web search failed: {detail}"}
         return {
             "query": safe_query,
             "found": bool(results),

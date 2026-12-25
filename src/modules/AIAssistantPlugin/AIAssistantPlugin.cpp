@@ -31,6 +31,8 @@
 
 #include "AIAssistantRibbonUI.h"
 #include "ChatBotDockWidget.h"
+#include "AgentTaskProgressWidget.h"
+#include <QDateTime>
 #include "AppConstants.h"
 #include "ChatMessageRenderer.h"
 #include "IAppPaths.h"
@@ -58,8 +60,13 @@ bool AIAssistantPlugin::initialize(IAppContext* context) {
         connect(m_aiAssistant, &IAIAssistantService::serverStatusChanged,this, &AIAssistantPlugin::onAssistantStatusChanged);
         connect(m_aiAssistant, &IAIAssistantService::errorOccurred,      this, &AIAssistantPlugin::onAssistantError);
         connect(m_aiAssistant, &IAIAssistantService::responseReceived,   this, &AIAssistantPlugin::updateChatUI);
-        connect(m_aiAssistant, &IAIAssistantService::agentStepReceived,  this, [this](const QString &, const QJsonObject &) {
+        connect(m_aiAssistant, &IAIAssistantService::agentStepReceived,  this, [this](const QString &sessionId, const QJsonObject &) {
             m_submittedAgentActions.clear();
+            if (m_sessionTaskStartMs.contains(sessionId) && !m_aiAssistant->isSessionThinking(sessionId)) {
+                m_sessionTaskDurationMs.insert(
+                    sessionId,
+                    QDateTime::currentMSecsSinceEpoch() - m_sessionTaskStartMs.take(sessionId));
+            }
             updateChatUI();
         });
         connect(m_aiAssistant, &IAIAssistantService::agentApprovalRequired, this, [this](const QString &, const QJsonObject &){
@@ -158,6 +165,8 @@ bool AIAssistantPlugin::initialize(IAppContext* context) {
             m_dockUI->actAttachImage()->setText(m_ctx->translate("ai.attach_image"));
             m_dockUI->actAttachFile()->setText(m_ctx->translate("ai.attach_file"));
             m_dockUI->setAgentModeActive(m_dockUI->btnToggleAgentMode()->isChecked());
+            if (m_dockUI->taskProgressWidget())
+                m_dockUI->taskProgressWidget()->retranslateUi();
         }
 
         // Update Ribbon UI button and Groupbox
@@ -242,6 +251,11 @@ void AIAssistantPlugin::cleanup() {
     // Dock widgets are parented to the MainWindow, not to this plugin. They
     // must be destroyed before QPluginLoader unloads this DLL; otherwise Qt
     // would later delete widgets whose implementation lives in unloaded code.
+    if (m_taskElapsedTimer) {
+        m_taskElapsedTimer->stop();
+        delete m_taskElapsedTimer;
+        m_taskElapsedTimer = nullptr;
+    }
     if (m_dockUI) {
         if (m_ctx && m_ctx->shell())
             m_ctx->shell()->deleteDockWidget(m_dockUI->dockWidget());
@@ -254,6 +268,20 @@ void AIAssistantPlugin::cleanup() {
 
 void AIAssistantPlugin::setupChatbotUI() {
     m_dockUI = new ChatBotDockWidget(m_ctx, this);
+
+    m_taskElapsedTimer = new QTimer(this);
+    m_taskElapsedTimer->setInterval(1000);
+    connect(m_taskElapsedTimer, &QTimer::timeout, this, [this]() {
+        if (!m_dockUI || !m_aiAssistant) return;
+        const QString sid = m_aiAssistant->currentSessionId();
+        const bool thinking = m_aiAssistant->isSessionThinking(sid);
+        if (!thinking) {
+            if (m_taskElapsedTimer->isActive())
+                m_taskElapsedTimer->stop();
+            return;
+        }
+        updateTaskProgressUI(m_aiAssistant->getHistory(), true);
+    });
 
     connect(m_dockUI->dockWidget(), &QDockWidget::visibilityChanged, this, [this](bool visible) {
         if (m_ribbonUI) {
@@ -664,12 +692,46 @@ void AIAssistantPlugin::updateChatUI() {
     
     // Disable input if current session is thinking
     m_dockUI->chatInput()->setEnabled(!currentSessionThinking);
-    
-    m_dockUI->chatHistory()->clear(); 
-    
+
+    m_dockUI->chatHistory()->clear();
+
     auto history = m_aiAssistant->getHistory();
     const int thinkingInsertIndex = m_aiAssistant->sessionThinkingInsertIndex(m_aiAssistant->currentSessionId());
     ChatMessageRenderer::renderChatHistory(m_dockUI->chatHistory(), m_ctx, history, currentSessionThinking, thinkingInsertIndex);
+    updateTaskProgressUI(history, currentSessionThinking);
+}
+
+void AIAssistantPlugin::updateTaskProgressUI(const QList<ChatMessage> &history, bool currentSessionThinking) {
+    if (!m_dockUI || !m_dockUI->taskProgressWidget() || !m_aiAssistant) return;
+
+    const QString sid = m_aiAssistant->currentSessionId();
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+
+    if (currentSessionThinking) {
+        if (!m_sessionTaskStartMs.contains(sid)) {
+            m_sessionTaskStartMs.insert(sid, nowMs);
+            m_sessionTaskDurationMs.remove(sid);
+        }
+        if (m_taskElapsedTimer && !m_taskElapsedTimer->isActive())
+            m_taskElapsedTimer->start();
+    } else {
+        if (m_sessionTaskStartMs.contains(sid)) {
+            m_sessionTaskDurationMs.insert(sid, nowMs - m_sessionTaskStartMs.take(sid));
+        }
+        if (m_taskElapsedTimer && m_taskElapsedTimer->isActive() && m_sessionTaskStartMs.isEmpty())
+            m_taskElapsedTimer->stop();
+    }
+
+    const qint64 elapsedMs = currentSessionThinking
+        ? (nowMs - m_sessionTaskStartMs.value(sid, nowMs))
+        : m_sessionTaskDurationMs.value(sid, 0);
+
+    const AgentTaskProgress::State progress = AgentTaskProgress::fromHistory(history, currentSessionThinking);
+    if (progress.hasPlan()) {
+        m_dockUI->taskProgressWidget()->updateState(progress, elapsedMs);
+    } else {
+        m_dockUI->taskProgressWidget()->clear();
+    }
 }
 
 void AIAssistantPlugin::onProgressStopped() {

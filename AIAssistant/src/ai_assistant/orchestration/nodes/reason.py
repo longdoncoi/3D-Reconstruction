@@ -38,6 +38,7 @@ from ..helpers import (
     clean_project_research_answer,
     completed_plan_steps,
     has_rag_evidence_for_step,
+    has_web_error_for_step,
     has_web_evidence_for_step,
 )
 from ..state import (
@@ -197,7 +198,8 @@ def _handle_step_answer(turn: _Turn) -> dict[str, Any] | None:
         )
 
     if (turn.step_contract["mode"] == "web_search"
-            and not has_web_evidence_for_step(turn.steps, turn.done_count)):
+            and not has_web_evidence_for_step(turn.steps, turn.done_count)
+            and not has_web_error_for_step(turn.steps, turn.done_count)):
         logger.warning(f"[NODE: reason] Blocking hallucinated step_answer for step: {turn.current_plan_step}")
         turn.steps.append({"type": "validation_error",
                            "content": f"Step '{turn.current_plan_step}' requires web search. Use web_search.",
@@ -231,7 +233,11 @@ def _handle_step_answer(turn: _Turn) -> dict[str, Any] | None:
     logger.info("[NODE: reason] LLM trả lời trực tiếp cho bước kế hoạch (step_answer).")
     turn.steps.append({"type": "step_answer", "content": step_content, "iteration": turn.iteration})
     if turn.step_contract["mode"] == "web_search":
-        reason_text = "Step answered inline from web search evidence."
+        reason_text = (
+            "Step answered inline from web search evidence."
+            if has_web_evidence_for_step(turn.steps, turn.done_count)
+            else "Step reported web search unavailability without fabricating data."
+        )
     elif turn.step_contract["mode"] == "rag_search":
         reason_text = "Step answered inline from project research evidence."
     else:
@@ -580,7 +586,10 @@ def reason_node(state: AgentState, ctx: ReasonContext) -> dict[str, Any]:
             )
             or (
                 prepared.step_contract["mode"] == "web_search"
-                and has_web_evidence_for_step(steps, done_count)
+                and (
+                    has_web_evidence_for_step(steps, done_count)
+                    or has_web_error_for_step(steps, done_count)
+                )
             )
         )
     )
@@ -622,7 +631,13 @@ def reason_node(state: AgentState, ctx: ReasonContext) -> dict[str, Any]:
     if tool_name is None and prepared.current_plan_step and answer:
         mode = prepared.step_contract["mode"]
         if (mode == "direct_answer"
-                or (mode == "web_search" and has_web_evidence_for_step(steps, done_count))
+                or (
+                    mode == "web_search"
+                    and (
+                        has_web_evidence_for_step(steps, done_count)
+                        or has_web_error_for_step(steps, done_count)
+                    )
+                )
                 or (mode == "rag_search" and has_rag_evidence_for_step(steps, done_count))
                 or bool(state.get("synthesize_after_rag"))
                 or (state.get("enforce_plan_completion") and not state.get("enforce_coding_workflow"))):

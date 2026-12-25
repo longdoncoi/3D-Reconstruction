@@ -402,6 +402,40 @@ class MetricsTests(unittest.TestCase):
                     [("obs", 12.5, {"gpu": "0", "name": "RTX 3050"})],
                 )
 
+    def test_gpu_probe_hides_console_window_on_windows(self):
+        import subprocess
+        import sys
+
+        captured_kwargs: list[dict] = []
+
+        def _fake_run(argv, **kwargs):
+            captured_kwargs.append(kwargs)
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        now = metrics_module.time.monotonic()
+        with (
+            mock.patch.object(metrics_module, "resolve_tool_binary", return_value="nvidia-smi"),
+            mock.patch.object(metrics_module.subprocess, "run", side_effect=_fake_run),
+            mock.patch.object(sys, "platform", "win32"),
+        ):
+            metrics_module._gpu_cache = None
+            metrics_module._probe_nvidia_gpus(now=now + 500.0)
+
+        self.assertEqual(len(captured_kwargs), 1)
+        self.assertEqual(captured_kwargs[0].get("creationflags"), 0x08000000)
+
+        captured_kwargs.clear()
+        with (
+            mock.patch.object(metrics_module, "resolve_tool_binary", return_value="nvidia-smi"),
+            mock.patch.object(metrics_module.subprocess, "run", side_effect=_fake_run),
+            mock.patch.object(sys, "platform", "linux"),
+        ):
+            metrics_module._gpu_cache = None
+            metrics_module._probe_nvidia_gpus(now=now + 600.0)
+
+        self.assertEqual(len(captured_kwargs), 1)
+        self.assertNotIn("creationflags", captured_kwargs[0])
+
     def test_gpu_disk_and_fd_edge_cases(self):
         import subprocess
         from pathlib import Path

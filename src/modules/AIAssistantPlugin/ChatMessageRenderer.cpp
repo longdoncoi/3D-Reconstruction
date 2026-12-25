@@ -1,4 +1,5 @@
 #include "ChatMessageRenderer.h"
+#include "AgentTaskProgress.h"
 #include "ChatTemplates.h"
 #include "FileUtilities.h"
 #include "../../utils/HtmlUtilities.h"
@@ -285,15 +286,32 @@ QString ChatMessageRenderer::buildMessageHtml(const QString &role, const QString
                 if (i != lastPlanIndex) continue; // superseded draft
                 const QJsonArray planSteps = step["steps"].toArray();
                 const bool isStreaming = step.value("streaming").toBool();
+                const AgentTaskProgress::State progress = AgentTaskProgress::fromEnvelope(res);
                 QString planHtml;
                 for (int pi = 0; pi < planSteps.size(); ++pi) {
                     QString itemText = planSteps[pi].toString().toHtmlEscaped();
                     if (isStreaming && pi == planSteps.size() - 1) {
                         itemText += QStringLiteral(" <span style='color:#8b5cf6; font-weight:bold;'>▌</span>");
                     }
-                    planHtml += QString("<div style='margin:2px 0;'><span style='color:#8b5cf6; font-weight:bold;'>%1.</span> %2</div>")
-                        .arg(pi + 1)
-                        .arg(itemText);
+                    AgentTaskProgress::StepStatus status = AgentTaskProgress::StepStatus::Pending;
+                    if (pi < progress.items.size())
+                        status = progress.items.at(pi).status;
+                    if (status == AgentTaskProgress::StepStatus::Completed) {
+                        planHtml += QString(
+                            "<div style='margin:3px 0; color:#8a919e;'>"
+                            "<span style='color:#8a919e; margin-right:6px;'>&#x2713;</span> %1</div>")
+                            .arg(itemText);
+                    } else if (status == AgentTaskProgress::StepStatus::InProgress) {
+                        planHtml += QString(
+                            "<div style='margin:3px 0; color:#f3f4f6; font-weight:bold;'>"
+                            "<span style='color:#10a37f; margin-right:6px;'>&#x283F;</span> %1</div>")
+                            .arg(itemText);
+                    } else {
+                        planHtml += QString(
+                            "<div style='margin:3px 0; color:#cbd5e1;'>"
+                            "<span style='color:#6b7280; margin-right:6px;'>&#x25CB;</span> %1</div>")
+                            .arg(itemText);
+                    }
                 }
                 html += ChatTemplates::AGENT_THINKING.arg(ctx->translate("ai.plan"), planHtml);
             } else if (type == "plan_reflection") {

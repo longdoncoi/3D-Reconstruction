@@ -188,6 +188,27 @@ def has_web_evidence_without_plan(steps: list[Step]) -> bool:
     )
 
 
+def has_web_error_for_step(steps: list[Step], plan_step_index: int) -> bool:
+    """Whether this exact step already attempted web search and failed."""
+    return any(
+        has_step_type(step, "tool_result")
+        and step.get("tool") == "web_search"
+        and step.get("plan_step_index") == plan_step_index
+        and "error" in step.get("result", {})
+        for step in steps
+    )
+
+
+def has_web_error_without_plan(steps: list[Step]) -> bool:
+    """Whether a one-turn question already attempted web search and failed."""
+    return any(
+        has_step_type(step, "tool_result")
+        and step.get("tool") == "web_search"
+        and "error" in step.get("result", {})
+        for step in steps
+    )
+
+
 def is_web_search_query(step_text: str, normalize_fn: Callable[[str], str]) -> bool:
     """Whether step_text asks for external, real-time, pricing or current information."""
     normalized = normalize_fn(step_text)

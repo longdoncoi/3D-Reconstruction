@@ -143,6 +143,34 @@ class HallucinatedStepAnswerTests(unittest.TestCase):
         step_answers = [s for s in out["steps"] if s["type"] == "step_answer"]
         self.assertTrue(step_answers)
 
+    def test_inline_answer_for_a_web_step_is_allowed_after_web_error(self) -> None:
+        failed = {
+            "type": "tool_result", "tool": "web_search", "plan_step_index": 0,
+            "result": {"error": "Web search failed: anti-bot challenge"},
+        }
+        out = reason_node(
+            _state(plan=["Giá iPhone 18"], plan_spec={"step_kinds": ["web_search"]},
+                   steps=[failed]),
+            _ctx(parse=("_step_answer", {"content": "Web search temporarily unavailable."})),
+        )
+        step_answers = [s for s in out["steps"] if s["type"] == "step_answer"]
+        self.assertTrue(step_answers)
+        reflection = [s for s in out["steps"] if s["type"] == "reflection"][-1]
+        self.assertIn("unavailability", reflection["result"]["reason"])
+
+    def test_plain_text_answer_for_a_web_step_is_allowed_after_web_error(self) -> None:
+        failed = {
+            "type": "tool_result", "tool": "web_search", "plan_step_index": 0,
+            "result": {"error": "Web search failed: anti-bot challenge"},
+        }
+        out = reason_node(
+            _state(plan=["Giá iPhone 18"], plan_spec={"step_kinds": ["web_search"]},
+                   steps=[failed], enforce_plan_completion=True),
+            _ctx(answer="Web search unavailable due to anti-bot challenge.", parse=(None, None)),
+        )
+        step_answers = [s for s in out["steps"] if s["type"] == "step_answer"]
+        self.assertTrue(step_answers)
+
     def test_plain_text_answer_for_a_web_step_is_allowed_with_evidence_and_enforce_completion(self) -> None:
         """When web evidence exists, a plain text LLM answer completes the step without premature block."""
         evidence = {

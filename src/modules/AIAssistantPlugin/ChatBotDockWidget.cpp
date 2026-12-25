@@ -1,4 +1,5 @@
 #include "ChatBotDockWidget.h"
+#include "AgentTaskProgressWidget.h"
 #include "AppConstants.h"
 #include "IAuthService.h"
 #include "IUserPreferences.h"
@@ -116,6 +117,9 @@ QWidget* ChatBotDockWidget::createChatArea(QWidget* parent) {
     m_chatHistory->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     m_chatHistory->setOpenLinks(false);
     cl->addWidget(m_chatHistory, 1);
+
+    m_taskProgressWidget = new AgentTaskProgressWidget(m_ctx, chatArea);
+    cl->addWidget(m_taskProgressWidget, 0);
 
     m_attachmentPreviewArea = new QWidget(chatArea);
     m_attachmentPreviewArea->setObjectName("attachmentArea");

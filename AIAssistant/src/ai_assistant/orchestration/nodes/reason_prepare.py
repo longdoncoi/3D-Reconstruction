@@ -26,6 +26,8 @@ from ai_assistant.tools.action_manifest import normalize_text, rank_actions_for_
 from ..helpers import (
     has_rag_evidence_for_step,
     has_rag_evidence_without_plan,
+    has_web_error_for_step,
+    has_web_error_without_plan,
     has_web_evidence_for_step,
     has_web_evidence_without_plan,
     plan_step_execution_contract,
@@ -299,6 +301,12 @@ def _directive_message(current_plan_step: str | None, step_contract: dict[str, A
         if has_web_evidence_for_step(steps, done_count):
             directive += (" Bằng chứng web cho bước này đã có trong hội thoại:"
                           " trả lời bằng step_answer, KHÔNG gọi lại web_search.")
+        elif has_web_error_for_step(steps, done_count):
+            directive += (
+                " Web search cho bước này đã thất bại: KHÔNG gọi lại web_search và"
+                " KHÔNG bịa dữ liệu thời gian thực. Trả lời bằng step_answer,"
+                " nêu rõ web search tạm thời không khả dụng và kèm lý do lỗi."
+            )
         else:
             directive += (
                 " This step needs current or externally verifiable information: call web_search "
@@ -346,9 +354,14 @@ def _forced_envelope(step_contract: dict[str, Any], current_plan_step: str | Non
             },
         }
     if step_contract["mode"] == "web_search":
-        has_evidence = (has_web_evidence_for_step(steps, done_count)
-                        if current_plan_step else has_web_evidence_without_plan(steps))
-        if has_evidence:
+        has_outcome = (
+            has_web_evidence_for_step(steps, done_count)
+            or has_web_error_for_step(steps, done_count)
+        ) if current_plan_step else (
+            has_web_evidence_without_plan(steps)
+            or has_web_error_without_plan(steps)
+        )
+        if has_outcome:
             return None
         return {"kind": "tool", "tool": "web_search",
                 "params": {"query": step_contract["query"]}}

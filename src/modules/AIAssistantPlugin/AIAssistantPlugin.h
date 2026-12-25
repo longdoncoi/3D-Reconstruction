@@ -8,6 +8,7 @@
 #include <QToolButton>
 #include <QGroupBox>
 #include <QSet>
+#include <QHash>
 #include "IPlugin.h"
 
 #include "AppConstants.h"
@@ -15,6 +16,8 @@
 class IAIAssistantService;
 class AIAssistantRibbonUI;
 class ChatBotDockWidget;
+struct ChatMessage;
+class QTimer;
 class QListWidgetItem;
 class QWidget;
 
@@ -59,6 +62,7 @@ private:
     void setupChatbotUI();
     
     void addAttachmentPreview(const QString &filePath, bool isImage);
+    void updateTaskProgressUI(const QList<ChatMessage> &history, bool currentSessionThinking);
 
     QStringList pendingAttachments;
     QSet<QString> m_submittedAgentActions;
@@ -68,6 +72,9 @@ private:
 
     AIAssistantRibbonUI* m_ribbonUI = nullptr;
     ChatBotDockWidget* m_dockUI = nullptr;
+    QTimer* m_taskElapsedTimer = nullptr;
+    QHash<QString, qint64> m_sessionTaskStartMs;
+    QHash<QString, qint64> m_sessionTaskDurationMs;
 };
 
 #endif // AI_ASSISTANT_PLUGIN_H

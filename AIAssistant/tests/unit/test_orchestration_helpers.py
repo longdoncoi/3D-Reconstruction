@@ -9,6 +9,8 @@ from ai_assistant.orchestration.helpers import (
     completed_plan_steps,
     has_rag_evidence_for_step,
     has_rag_evidence_without_plan,
+    has_web_error_for_step,
+    has_web_error_without_plan,
     has_web_evidence_for_step,
     has_web_evidence_without_plan,
     is_project_role_lookup,
@@ -230,6 +232,16 @@ class WebEvidenceHelperTests(unittest.TestCase):
         ]
         self.assertTrue(has_web_evidence_without_plan(steps))
         self.assertFalse(has_web_evidence_without_plan([]))
+
+    def test_web_error_helpers(self) -> None:
+        steps = [
+            {"type": "tool_result", "tool": "web_search", "plan_step_index": 0, "result": {"error": "challenge"}},
+            {"type": "tool_result", "tool": "web_search", "plan_step_index": 1, "result": {"results": []}},
+        ]
+        self.assertTrue(has_web_error_for_step(steps, 0))
+        self.assertFalse(has_web_error_for_step(steps, 1))
+        self.assertTrue(has_web_error_without_plan(steps))
+        self.assertFalse(has_web_error_without_plan([steps[1]]))
 
 
 class PlanStepExecutionContractTests(unittest.TestCase):

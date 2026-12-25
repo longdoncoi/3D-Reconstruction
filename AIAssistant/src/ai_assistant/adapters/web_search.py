@@ -1,6 +1,7 @@
 """Configurable, key-free HTML web-search adapter."""
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from html.parser import HTMLParser
 from typing import Any
@@ -13,13 +14,29 @@ from ai_assistant.settings import WebSearchSettings
 class WebSearchDisabledError(RuntimeError):
     """The deployment has no enabled outbound search endpoint."""
 
+    def __init__(self, message: str = "Web search is disabled or not configured.") -> None:
+        super().__init__(message)
+
 
 class WebSearchResponseTooLargeError(RuntimeError):
     """The search endpoint exceeded the bounded response size."""
 
+    def __init__(self, message: str = "Web search response exceeded the 1 MB size limit.") -> None:
+        super().__init__(message)
+
 
 class WebSearchChallengeError(RuntimeError):
     """The search endpoint returned an interactive bot challenge."""
+
+    def __init__(
+        self,
+        message: str = (
+            "Search endpoint returned an anti-bot challenge. "
+            "Configure an alternative endpoint (e.g. SearXNG JSON API) via "
+            "AI_WEB_SEARCH_ENDPOINT or disable web search with AI_WEB_SEARCH_ENABLED=0."
+        ),
+    ) -> None:
+        super().__init__(message)
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -89,6 +106,32 @@ def _looks_like_challenge(html: str) -> bool:
     return "anomaly-modal" in lowered or "challenge-form" in lowered
 
 
+def _is_json_response(endpoint: str, response: Any) -> bool:
+    """Detect SearXNG-style JSON search endpoints from URL query or response headers."""
+    formats = parse_qs(urlsplit(endpoint).query).get("format", [])
+    if any(value.lower() == "json" for value in formats):
+        return True
+    headers = getattr(response, "headers", None)
+    content_type = headers.get("Content-Type", "") if headers is not None else ""
+    return "json" in str(content_type).casefold()
+
+
+def _parse_json_results(text: str) -> list[dict[str, str]]:
+    """Extract normalized title/url/snippet entries from a SearXNG-compatible JSON body."""
+    parsed = json.loads(text)
+    raw_items = parsed.get("results", []) if isinstance(parsed, dict) else []
+    results: list[dict[str, str]] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        title = " ".join(str(item.get("title") or "").split())
+        url = str(item.get("url") or "").strip()
+        snippet = " ".join(str(item.get("content") or item.get("snippet") or "").split())
+        if title and url:
+            results.append({"title": title, "url": url, "snippet": snippet})
+    return results
+
+
 class HtmlWebSearchClient:
     """Search client whose network and limits are supplied by configuration."""
 
@@ -118,14 +161,17 @@ class HtmlWebSearchClient:
         )
         with self._open(request, timeout=self._settings.timeout_seconds) as response:
             payload = response.read(1_000_001)
+            is_json = _is_json_response(endpoint, response)
         if len(payload) > 1_000_000:
             raise WebSearchResponseTooLargeError
         html = payload.decode("utf-8", errors="replace")
+        limit = min(max_results, self._settings.max_results)
+        if is_json:
+            return _parse_json_results(html)[:limit]
         parser = _ResultParser()
         parser.feed(html)
         if not parser.results and _looks_like_challenge(html):
             raise WebSearchChallengeError
-        limit = min(max_results, self._settings.max_results)
         return parser.results[:limit]
 
 

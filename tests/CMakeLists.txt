@@ -658,6 +658,7 @@ qt_add_executable(TestPluginUi
     ${SENDMAIL_HELPER_SOURCES}
     ../src/modules/SendMailPlugin/MailFilterDialog.cpp
     ../src/modules/SendMailPlugin/MailSettingsDialog.cpp
+    ../src/modules/AIAssistantPlugin/AgentTaskProgressWidget.cpp
     ../src/modules/AIAssistantPlugin/AIAssistantRibbonUI.cpp
     ../src/modules/AIAssistantPlugin/ChatMessageRenderer.cpp
     ../src/modules/AIProcessorPlugin/AIProcessorRibbonUI.cpp

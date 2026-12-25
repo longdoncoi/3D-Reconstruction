@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import shutil
 import subprocess
+import sys
 import time
 from collections import deque
 from pathlib import Path
@@ -165,6 +166,9 @@ def _probe_nvidia_gpus(now: float | None = None) -> list[dict[str, Any]]:
         _gpu_cache = (current, [])
         return []
     try:
+        extra_kwargs: dict[str, Any] = {}
+        if sys.platform == "win32":
+            extra_kwargs["creationflags"] = 0x08000000
         completed = subprocess.run(
             [
                 exe,
@@ -175,6 +179,7 @@ def _probe_nvidia_gpus(now: float | None = None) -> list[dict[str, Any]]:
             capture_output=True,
             text=True,
             timeout=_GPU_QUERY_TIMEOUT_SECONDS,
+            **extra_kwargs,
         )
     except (OSError, subprocess.SubprocessError):
         _gpu_cache = (current, [])

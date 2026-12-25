@@ -1,6 +1,9 @@
 
 
 add_library(AIAssistantPlugin SHARED
+    AgentTaskProgress.h
+    AgentTaskProgressWidget.h
+    AgentTaskProgressWidget.cpp
     AIAssistantPlugin.h
     AIAssistantPlugin.cpp
     AIAttachmentPreviewFactory.h

@@ -1,0 +1,17 @@
+# Local SearXNG configuration for AIAssistant (loopback-only via compose.search.yaml).
+use_default_settings: true
+
+server:
+  # Overridden at runtime by the SEARXNG_SECRET environment variable.
+  secret_key: "replace-with-env-SEARXNG_SECRET"
+  bind_address: "0.0.0.0"
+  port: 8080
+  limiter: false
+  image_proxy: false
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  formats:
+    - html
+    - json

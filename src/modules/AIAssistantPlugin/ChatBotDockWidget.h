@@ -15,6 +15,7 @@
 #include <QAction>
 
 #include "IAppContext.h"
+class AgentTaskProgressWidget;
 
 class ChatBotDockWidget : public QObject {
     Q_OBJECT
@@ -38,6 +39,7 @@ public:
     QAction* actAttachImage() const { return m_actAttachImage; }
     QAction* actAttachFile() const { return m_actAttachFile; }
     QPushButton* btnToggleAgentMode() const { return m_btnToggleAgentMode; }
+    AgentTaskProgressWidget* taskProgressWidget() const { return m_taskProgressWidget; }
     void setAgentModeActive(bool active);
     void setSendButtonStopping(bool stopping);
 
@@ -67,6 +69,7 @@ private:
     QAction*       m_actAttachImage = nullptr;
     QAction*       m_actAttachFile = nullptr;
     QPushButton*   m_btnToggleAgentMode = nullptr;
+    AgentTaskProgressWidget* m_taskProgressWidget = nullptr;
 };
 
 #endif // CHAT_BOT_DOCK_WIDGET_H
