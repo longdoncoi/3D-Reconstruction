@@ -28,8 +28,10 @@ services:
       - "127.0.0.1:${OTLP_HTTP_PORT:-4318}:4318"
       - "127.0.0.1:${OTEL_HEALTH_PORT:-13133}:13133"
     depends_on:
-      - jaeger
-      - loki
+      jaeger:
+        condition: service_healthy
+      loki:
+        condition: service_started
     networks:
       - ai_local
     security_opt:
@@ -41,20 +43,47 @@ services:
         max-size: 10m
         max-file: "3"
 
+  jaeger-init:
+    image: jaegertracing/all-in-one:1.64.0
+    restart: "no"
+    user: "0:0"
+    entrypoint:
+      - sh
+      - -c
+      - mkdir -p /badger/data /badger/key && chown -R 10001:0 /badger && chmod -R u+rwX,g+rwX /badger
+    volumes:
+      - jaeger_data:/badger
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+
   jaeger:
     image: jaegertracing/all-in-one:1.64.0
     restart: unless-stopped
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
-      SPAN_STORAGE_TYPE: memory
-      MEMORY_MAX_TRACES: "50000"
+      SPAN_STORAGE_TYPE: badger
+      BADGER_EPHEMERAL: "false"
+      BADGER_DIRECTORY_VALUE: /badger/data
+      BADGER_DIRECTORY_KEY: /badger/key
+      BADGER_SPAN_STORE_TTL: ${JAEGER_RETENTION_TTL:-168h0m0s}
+    volumes:
+      - jaeger_data:/badger
     ports:
       - "127.0.0.1:${JAEGER_UI_PORT:-16686}:16686"
+    depends_on:
+      jaeger-init:
+        condition: service_completed_successfully
     networks:
       - ai_local
     security_opt:
       - no-new-privileges:true
     read_only: true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:14269/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     logging:
       driver: json-file
       options:
@@ -176,6 +205,7 @@ services:
         max-file: "3"
 
 volumes:
+  jaeger_data:
   alertmanager_data:
   prometheus_data:
   loki_data:

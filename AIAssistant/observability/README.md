@@ -51,6 +51,9 @@ curl http://127.0.0.1:3000/api/health
 Set `GRAFANA_ADMIN_PASSWORD` in `AIAssistant/.env` before running in any shared environment.
 Prometheus enforces both time (`PROMETHEUS_RETENTION_TIME`, default `15d`) and size
 (`PROMETHEUS_RETENTION_SIZE`, default `5GB`) TSDB retention caps.
+Jaeger persists spans across container restarts using Badger storage (`jaeger_data`
+named volume at `/badger`, initialized for non-root UID `10001` by `jaeger-init`)
+with `JAEGER_RETENTION_TTL` (default `168h0m0s`, matching Loki's `168h` retention).
 
 ## Correlation
 
@@ -105,16 +108,20 @@ Prometheus `alerts.yml` defines three rule groups:
   slower than `2s` (tune `default-sample-policy` to `5–10%` in high-traffic prod).
 - **Log redaction:** `transform/redact_logs` scrubs secrets, emails, and IPv4
   addresses before records reach Loki.
-- **Loki cardinality & ruler:** `ignore_defaults: true` keeps only `service.name`
-  and `deployment.environment` indexed (moving `service.instance.id` to structured
-  metadata); `observability/loki/rules/fake/ai-assistant-logs.yml` defines LogQL
-  alert rules (`HighErrorLogRate`, `UnhandledExceptionBurst`, `AuthFailureSpike`).
+- **Loki cardinality, severity mapping & ruler:** `ignore_defaults: true` keeps only
+  `service.name` and `deployment.environment` indexed (moving `service.instance.id`
+  to structured metadata). Because OpenTelemetry Python maps `WARNING` → `WARN` and
+  `CRITICAL` → `FATAL`, Grafana LogQL panels/variables match `WARN|WARNING` and
+  `ERROR|CRITICAL|FATAL`, and `observability/loki/rules/fake/ai-assistant-logs.yml`
+  defines LogQL alert rules (`HighErrorLogRate`, `UnhandledExceptionBurst`,
+  `AuthFailureSpike`).
 - **Prometheus label hygiene:** `metric_relabel_configs` drops pure duplicate/SDK
   noise labels (`exported_instance`, `exported_job`, `telemetry_sdk_*`) while
   retaining `service_instance_id` for multi-replica collision safety.
-- **Production note:** Replace Jaeger's in-memory store with Tempo/OpenSearch,
-  move Loki to object storage with auth/TLS, and replace Alertmanager's
-  `default-null` receiver with your ops webhook/Slack/PagerDuty integration.
+- **Production note:** For multi-replica horizontal scale, replace single-node
+  Jaeger Badger with Tempo/OpenSearch, move Loki to object storage with auth/TLS,
+  and replace Alertmanager's `default-null` receiver with your ops
+  webhook/Slack/PagerDuty integration.
 
 ## Optional direct `/metrics` scrape
 

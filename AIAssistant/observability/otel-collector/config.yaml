@@ -65,6 +65,15 @@ exporters:
     endpoint: jaeger:4317
     tls:
       insecure: true
+    sending_queue:
+      enabled: true
+      num_consumers: 4
+      queue_size: 2048
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 30s
+      max_elapsed_time: 300s
 
   # Metrics -> Prometheus (scraped from :8889/metrics)
   prometheus:
@@ -80,6 +89,15 @@ exporters:
     endpoint: http://loki:3100/otlp
     tls:
       insecure: true
+    sending_queue:
+      enabled: true
+      num_consumers: 4
+      queue_size: 2048
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 30s
+      max_elapsed_time: 300s
 
 service:
   extensions: [health_check]

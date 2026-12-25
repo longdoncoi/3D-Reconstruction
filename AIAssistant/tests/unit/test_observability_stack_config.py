@@ -61,6 +61,21 @@ class ObservabilityStackConfigTests(unittest.TestCase):
         self.assertEqual(grafana_env["GF_AUTH_ANONYMOUS_ENABLED"], "false")
         self.assertEqual(grafana_env["GF_USERS_ALLOW_SIGN_UP"], "false")
 
+        jaeger_env = services["jaeger"]["environment"]
+        self.assertEqual(jaeger_env["SPAN_STORAGE_TYPE"], "badger")
+        self.assertEqual(jaeger_env["BADGER_EPHEMERAL"], "false")
+        self.assertEqual(jaeger_env["BADGER_DIRECTORY_VALUE"], "/badger/data")
+        self.assertEqual(jaeger_env["BADGER_DIRECTORY_KEY"], "/badger/key")
+        self.assertTrue(
+            any("jaeger_data:/badger" in str(vol) for vol in services["jaeger"]["volumes"])
+        )
+        self.assertIn("jaeger-init", services)
+        self.assertIn("jaeger_data", compose["volumes"])
+        self.assertEqual(
+            services["jaeger"]["depends_on"]["jaeger-init"]["condition"],
+            "service_completed_successfully",
+        )
+
     def test_otel_collector_routes_metrics_logs_and_traces(self) -> None:
         cfg = yaml.safe_load((OBS / "otel-collector" / "config.yaml").read_text(encoding="utf-8"))
         self.assertIn("health_check", cfg["extensions"])
@@ -167,9 +182,10 @@ class ObservabilityStackConfigTests(unittest.TestCase):
         self.assertTrue(loki["ruler"]["enable_api"])
 
         loki_rules = yaml.safe_load((OBS / "loki" / "rules" / "fake" / "ai-assistant-logs.yml").read_text(encoding="utf-8"))
-        rule_names = {r["alert"] for r in loki_rules["groups"][0]["rules"]}
+        rule_names = {r["alert"]: r for r in loki_rules["groups"][0]["rules"]}
         for alert_name in ("HighErrorLogRate", "UnhandledExceptionBurst", "AuthFailureSpike"):
             self.assertIn(alert_name, rule_names)
+        self.assertIn("ERROR|CRITICAL|FATAL", rule_names["HighErrorLogRate"]["expr"])
 
     def test_grafana_provisions_correlated_datasources_and_dashboard(self) -> None:
         ds_cfg = yaml.safe_load(
@@ -243,7 +259,9 @@ class ObservabilityStackConfigTests(unittest.TestCase):
             "otelcol_exporter_send_failed_spans[5m]",
             "otelcol_exporter_queue_size",
             '{service_name=~"$service"}',
-            'severity_text=~"ERROR|CRITICAL"',
+            'severity_text=~"ERROR|CRITICAL|FATAL"',
+            'severity_text=~"WARN|WARNING"',
+            'severity_text=~"WARN|WARNING|ERROR|CRITICAL|FATAL"',
             'topk(5, sum by (scope_name)',
             'trace_id=~"$trace_id"',
         ):
@@ -251,6 +269,10 @@ class ObservabilityStackConfigTests(unittest.TestCase):
                 any(expected_metric in expr for expr in panel_exprs),
                 f"missing dashboard metric expression: {expected_metric}",
             )
+        level_var = next(v for v in dashboard["templating"]["list"] if v["name"] == "level")
+        level_values = {opt["value"] for opt in level_var["options"]}
+        self.assertIn("WARN|WARNING", level_values)
+        self.assertIn("CRITICAL|FATAL", level_values)
         jaeger_targets = [
             target
             for panel in dashboard["panels"]

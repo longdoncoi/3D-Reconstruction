@@ -5,14 +5,14 @@ groups:
       - alert: HighErrorLogRate
         expr: |
           sum by (service_name) (
-            rate({service_name="ai-assistant"} | severity_text=~"ERROR|CRITICAL" [5m])
+            rate({service_name="ai-assistant"} | severity_text=~"ERROR|CRITICAL|FATAL" [5m])
           ) > 0.1
         for: 2m
         labels:
           severity: warning
         annotations:
-          summary: "Elevated ERROR/CRITICAL log rate for {{ $labels.service_name }}"
-          description: "ERROR/CRITICAL logs exceeded 0.1/s over 5 minutes."
+          summary: "Elevated ERROR/CRITICAL/FATAL log rate for {{ $labels.service_name }}"
+          description: "ERROR/CRITICAL/FATAL logs exceeded 0.1/s over 5 minutes."
 
       - alert: UnhandledExceptionBurst
         expr: |

@@ -10,7 +10,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 4,
+  "version": 5,
   "refresh": "15s",
   "time": {
     "from": "now-1h",
@@ -55,7 +55,7 @@
         "name": "level",
         "label": "Log Level",
         "type": "custom",
-        "query": ".*,INFO,WARNING,ERROR,CRITICAL",
+        "query": "All : .*,INFO : INFO,WARN / WARNING : WARN|WARNING,ERROR : ERROR,CRITICAL / FATAL : CRITICAL|FATAL",
         "current": {
           "text": "All",
           "value": ".*"
@@ -72,8 +72,8 @@
             "selected": false
           },
           {
-            "text": "WARNING",
-            "value": "WARNING",
+            "text": "WARN / WARNING",
+            "value": "WARN|WARNING",
             "selected": false
           },
           {
@@ -82,8 +82,8 @@
             "selected": false
           },
           {
-            "text": "CRITICAL",
-            "value": "CRITICAL",
+            "text": "CRITICAL / FATAL",
+            "value": "CRITICAL|FATAL",
             "selected": false
           }
         ]
@@ -1475,7 +1475,7 @@
     {
       "id": 34,
       "type": "stat",
-      "title": "ERROR / CRITICAL Logs",
+      "title": "ERROR / CRITICAL / FATAL Logs",
       "datasource": {
         "type": "loki",
         "uid": "loki-ds"
@@ -1512,7 +1512,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(count_over_time({service_name=~\"$service\"} | severity_text=~\"ERROR|CRITICAL\" |~ \"$search\" [$__range])) or vector(0)",
+          "expr": "sum(count_over_time({service_name=~\"$service\"} | severity_text=~\"ERROR|CRITICAL|FATAL\" |~ \"$search\" [$__range])) or vector(0)",
           "legendFormat": "errors"
         }
       ]
@@ -1520,7 +1520,7 @@
     {
       "id": 35,
       "type": "stat",
-      "title": "WARNING Logs",
+      "title": "WARN / WARNING Logs",
       "datasource": {
         "type": "loki",
         "uid": "loki-ds"
@@ -1557,7 +1557,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(count_over_time({service_name=~\"$service\"} | severity_text=\"WARNING\" |~ \"$search\" [$__range])) or vector(0)",
+          "expr": "sum(count_over_time({service_name=~\"$service\"} | severity_text=~\"WARN|WARNING\" |~ \"$search\" [$__range])) or vector(0)",
           "legendFormat": "warnings"
         }
       ]
@@ -1602,7 +1602,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "((sum(count_over_time({service_name=~\"$service\"} | severity_text=~\"ERROR|CRITICAL\" [$__range])) or vector(0)) / (sum(count_over_time({service_name=~\"$service\"} [$__range])) > 0)) or vector(0)",
+          "expr": "((sum(count_over_time({service_name=~\"$service\"} | severity_text=~\"ERROR|CRITICAL|FATAL\" [$__range])) or vector(0)) / (sum(count_over_time({service_name=~\"$service\"} [$__range])) > 0)) or vector(0)",
           "legendFormat": "error ratio"
         }
       ]
@@ -1629,7 +1629,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(5, sum by (scope_name) (count_over_time({service_name=~\"$service\"} | severity_text=~\"WARNING|ERROR|CRITICAL\" [$__auto])))",
+          "expr": "topk(5, sum by (scope_name) (count_over_time({service_name=~\"$service\"} | severity_text=~\"WARN|WARNING|ERROR|CRITICAL|FATAL\" [$__auto])))",
           "legendFormat": "{{scope_name}}"
         }
       ]
