@@ -26,7 +26,7 @@ from ai_assistant.internal.langgraph_engine import (
 from ai_assistant.observability import span
 from ai_assistant.orchestration.specialists.code import is_coding_task
 
-from .helpers import completed_plan_steps
+from .helpers import completed_plan_steps, current_user_request
 from .nodes import (
     ReasonContext,
     ReflectContext,
@@ -94,11 +94,7 @@ def _trace_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _first_user_request(state: AgentState) -> str:
-    return next(
-        (message.get("content", "") for message in state.get("messages", [])
-         if message.get("role") == "user"),
-        "",
-    )
+    return current_user_request(state)
 
 
 def _last_step(steps: list[Step], step_type: StepType, tool_name: str = "") -> Step | None:
@@ -539,8 +535,21 @@ class LocalAgentGraph:
         granted_fingerprint: str = "",
         prior_plan: list[str] | None = None,
         skip_plan: bool = False,
+        task: str = "",
     ) -> AgentState:
         self._emitted_steps = len(steps or [])
+        if task:
+            resolved_task = task
+        elif not resume_with_reflection:
+            resolved_task = next(
+                (m.get("content", "") for m in reversed(messages) if m.get("role") == "user"),
+                "",
+            )
+        else:
+            resolved_task = next(
+                (m.get("content", "") for m in messages if m.get("role") == "user"),
+                "",
+            )
         restored_plan = next(
             (step.get("steps") for step in reversed(steps or []) if has_step_type(step, "plan")),
             None,
@@ -553,6 +562,7 @@ class LocalAgentGraph:
         config = {"configurable": {"thread_id": session_id}}
 
         input_state: dict[str, Any] = {
+            "task": resolved_task,
             "messages": messages,
             "steps": steps or [],
             "iteration": iteration,
@@ -579,7 +589,7 @@ class LocalAgentGraph:
             # The route is a constant: no caller ever passed one (review 21).
             "routing_plan": "supervisor",
             "enforce_plan_completion": enforce_plan_completion,
-            "enforce_coding_workflow": is_coding_task(next((m.get("content", "") for m in messages if m.get("role") == "user"), "")),
+            "enforce_coding_workflow": is_coding_task(resolved_task),
             "replan_requested": False,
             "replan_count": 0,
             "max_replans": 2,

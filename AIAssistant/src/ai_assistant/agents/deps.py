@@ -17,7 +17,7 @@ still see no wiring at all.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from ..domain.parallel import PARALLEL_MAX_DEFAULT
@@ -29,6 +29,7 @@ from ..ports import (
     PendingActionPort,
     ToolExecutionGateway,
 )
+from .notifications import LifecycleNotifier
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +83,11 @@ class RunDeps:
 
     # ── Persistence hooks ─────────────────────────────────────────────────
     save_pending_fn: Callable[[], None] | None = None
+
+    # ── Lifecycle notifications (ADR 0065) ────────────────────────────────
+    lifecycle_notifier: LifecycleNotifier = field(
+        default_factory=lambda: LifecycleNotifier(None),
+    )
 
 
 __all__ = ["RunDeps"]

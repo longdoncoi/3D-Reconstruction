@@ -37,6 +37,7 @@ from ai_assistant.tools.action_manifest import rank_actions_for_step, step_match
 from ..helpers import (
     clean_project_research_answer,
     completed_plan_steps,
+    current_user_request,
     has_rag_evidence_for_step,
     has_web_error_for_step,
     has_web_evidence_for_step,
@@ -116,10 +117,7 @@ class _Turn:
 
 
 def _user_request(state: AgentState) -> str:
-    return next(
-        (m.get("content", "") for m in state.get("messages", []) if m.get("role") == "user"),
-        "",
-    )
+    return current_user_request(state)
 
 
 def _messages_with(turn: _Turn, *appended: dict[str, str]) -> list[dict[str, str]]:
@@ -156,7 +154,10 @@ def approval_covers_run(state: AgentState, tool_name: str, params: dict[str, Any
 
 def _compact_context(turn: _Turn) -> dict[str, Any]:
     """The model signalled the context budget is exhausted; summarise and retry."""
-    compacted = summarize_messages(turn.state["messages"])
+    compacted = summarize_messages(
+        turn.state["messages"],
+        protected_task=current_user_request(turn.state),
+    )
     turn.steps.append({"type": "context_compacted", "iteration": turn.iteration})
     updated = [*compacted, {"role": "system", "content":
                             "Context vừa được rút gọn. Tiếp tục bằng một JSON tool_call hoặc final khi đủ bằng chứng."}]
@@ -304,7 +305,11 @@ def _handle_final_answer(turn: _Turn) -> dict[str, Any] | None:
         )
 
     answer = turn.answer
-    citation = format_code_citation(turn.state.get("messages", []), turn.steps)
+    citation = format_code_citation(
+        turn.state.get("messages", []),
+        turn.steps,
+        task=current_user_request(turn.state),
+    )
     if citation:
         logger.info("[NODE: reason] Dùng formatter trích dẫn code đầy đủ từ read_file result.")
         answer = citation

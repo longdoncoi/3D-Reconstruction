@@ -209,7 +209,19 @@ class Mutant:
 #: calls are budgeted, only user-visible prose takes the streaming path,
 #: hidden reasoning never reaches a delta, and unknown stream kinds degrade to
 #: an ordinary step.
-MIN_MUTANTS = 363
+#: ADR 0065 adds thirty-five more: Telegram notification formatting, alert
+#: classification, the outbound Bot API boundary and lifecycle emission.
+#: The ADR 0065 live-edit follow-up adds thirty-five more: one-message
+#: edit-in-place lifecycle/stream updates, live field refresh, token
+#: streaming into notifications and alerts, and the 0/25/50/75/100 milestones.
+#: The Telegram 429 follow-up adds twenty-three more: bounded retry_after
+#: parsing, shared cooldown deferral, stream coalescing during cooldown and
+#: one bounded retry for rate-limited notifications.
+#: ADR 0066 adds forty-nine more: Telegram inbound reply chunking, getUpdates
+#: offset/chat/filter/redaction boundaries, the polling worker lifecycle and
+#: containment, the agent-backed chat handler, composition/rollback wiring and
+#: lifespan start/drain ordering.
+MIN_MUTANTS = 526
 
 MUTANTS: tuple[Mutant, ...] = (
     # ── Local storage-key custody (ADR 0061) ─────────────────────────────────
@@ -2267,8 +2279,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "        self._ctx.consolidate_completed(\n"
         '            result, task=action["task"], session_id=action["session_id"], owner=owner,\n'
         "        )\n"
-        "        return result",
-        "        return result",
+        "        self._ctx.lifecycle_notifier().completed(",
+        "        self._ctx.lifecycle_notifier().completed(",
         ("tests.unit.test_agent_resume_services",),
         "a no-graph approval completes without remembering the run",
     ),
@@ -2277,8 +2289,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "        self._ctx.consolidate_completed(\n"
         '            result, task=action["task"], session_id=action["session_id"], owner=owner,\n'
         "        )\n"
-        "        return result",
-        "        return result",
+        "        notifier = self._ctx.lifecycle_notifier()",
+        "        notifier = self._ctx.lifecycle_notifier()",
         ("tests.unit.test_agent_resume_services",),
         "a desktop workflow finalised without a graph resume is never "
         "remembered",
@@ -3376,6 +3388,1675 @@ MUTANTS: tuple[Mutant, ...] = (
         ),
         "the internal framework wrapper is allowed to depend on the domain layer",
     ),
+    # ── ADR 0065: Telegram notifications and lifecycle alerts ───────────────
+    Mutant(
+        "src/ai_assistant/domain/notifications.py",
+        'TIMESTAMP_FORMAT = "%d/%m/%Y %H:%M"',
+        'TIMESTAMP_FORMAT = "%m/%d/%Y %H:%M"',
+        ("tests.unit.test_telegram_notifications",),
+        "notification timestamps leave the dd/mm/yyyy contract",
+    ),
+    Mutant(
+        "src/ai_assistant/domain/notifications.py",
+        "    progress = max(0, min(100, notification.progress))",
+        "    progress = notification.progress",
+        ("tests.unit.test_telegram_notifications",),
+        "notification progress is rendered outside 0..100%",
+    ),
+    Mutant(
+        "src/ai_assistant/domain/notifications.py",
+        '        f"🔁 Retry Count: {alert.retry_count}/{alert.retry_limit}",',
+        '        f"🔁 Retry Count: {alert.retry_count}/3",',
+        ("tests.unit.test_telegram_notifications",),
+        "alert retry count ignores the configured retry limit",
+    ),
+    Mutant(
+        "src/ai_assistant/domain/notifications.py",
+        "    footer = (\n"
+        '        "⚠️ Manual intervention required"\n'
+        "        if alert.action_required\n"
+        '        else "✅ No action required"\n'
+        "    )",
+        "    footer = (\n"
+        '        "⚠️ Manual intervention required"\n'
+        "        if not alert.action_required\n"
+        '        else "✅ No action required"\n'
+        "    )",
+        ("tests.unit.test_telegram_notifications",),
+        "alert footer contradicts its action-required flag",
+    ),
+    Mutant(
+        "src/ai_assistant/domain/notifications.py",
+        '    action_required = "YES" if alert.action_required else "NO"',
+        '    action_required = "YES"',
+        ("tests.unit.test_telegram_notifications",),
+        "alert header always claims manual action is required",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/notifications.py",
+        "        try:\n"
+        "            self._port.notify(notification)\n"
+        "        except Exception:\n"
+        '            logger.warning("Agent notification delivery failed", exc_info=True)',
+        "        try:\n"
+        "            self._port.notify(notification)\n"
+        "        except LookupError:\n"
+        '            logger.warning("Agent notification delivery failed", exc_info=True)',
+        ("tests.unit.test_telegram_notifications",),
+        "a raising notification port aborts the agent run",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/notifications.py",
+        "        try:\n"
+        "            self._port.alert(alert)\n"
+        "        except Exception:\n"
+        '            logger.warning("Agent alert delivery failed", exc_info=True)',
+        "        try:\n"
+        "            self._port.alert(alert)\n"
+        "        except LookupError:\n"
+        '            logger.warning("Agent alert delivery failed", exc_info=True)',
+        ("tests.unit.test_telegram_notifications",),
+        "a raising alert port aborts the failed run path",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/notifications.py",
+        '    if isinstance(error, TimeoutError) or "timeout" in str(error).lower():',
+        "    if isinstance(error, TimeoutError):",
+        ("tests.unit.test_telegram_notifications",),
+        "timeout text in a generic error is classified as a generic failure",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/notifications.py",
+        "    if isinstance(error, (ConnectionError, OSError)):",
+        "    if isinstance(error, ConnectionError):",
+        ("tests.unit.test_telegram_notifications",),
+        "an OSError connectivity failure is misclassified as an agent error",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/notifications.py",
+        "        resolved_action_required = (\n"
+        "            resolved_severity in {AlertSeverity.ERROR, AlertSeverity.CRITICAL}\n"
+        "            if action_required is None\n"
+        "            else action_required\n"
+        "        )",
+        "        resolved_action_required = (\n"
+        "            resolved_severity in {AlertSeverity.ERROR}\n"
+        "            if action_required is None\n"
+        "            else action_required\n"
+        "        )",
+        ("tests.unit.test_telegram_notifications",),
+        "CRITICAL alerts no longer default to manual intervention",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/notifications.py",
+        "        summary = _final_answer(steps)[:500]",
+        "        summary = _final_answer(steps)",
+        ("tests.unit.test_telegram_notifications",),
+        "completed notification summary is unbounded",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/notifications.py",
+        '    return ", ".join(dict.fromkeys(found)) or "N/A"',
+        '    return ", ".join(found) or "N/A"',
+        ("tests.unit.test_telegram_notifications",),
+        "duplicate tool outputs are repeated in the notification",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/notifications.py",
+        "        if self._port is None:\n"
+        "            return\n"
+        "        detected_type, detected_severity, detected_component, default_actions = (",
+        "        if False:\n"
+        "            return\n"
+        "        detected_type, detected_severity, detected_component, default_actions = (",
+        ("tests.unit.test_telegram_notifications",),
+        "a run without a notification port still builds and sends an alert",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        settings = self._settings\n"
+        "        if not settings.configured:\n"
+        '            logger.info("Telegram notification skipped: not configured")\n'
+        "            return None",
+        "        settings = self._settings\n"
+        "        if False:\n"
+        '            logger.info("Telegram notification skipped: not configured")\n'
+        "            return None",
+        ("tests.unit.test_telegram_notifications",),
+        "an unconfigured Telegram client still opens an outbound request",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        '    return text.replace(secret, "***")',
+        "    return text",
+        ("tests.unit.test_telegram_notifications",),
+        "the bot token is not redacted from delivery errors",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "                payload = response.read(_MAX_RESPONSE_BYTES + 1)",
+        "                payload = response.read(_MAX_RESPONSE_BYTES)",
+        ("tests.unit.test_telegram_notifications",),
+        "an oversized Telegram response is truncated to the accepted size",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if len(payload) > _MAX_RESPONSE_BYTES:",
+        "        if len(payload) > _MAX_RESPONSE_BYTES + 1:",
+        ("tests.unit.test_telegram_notifications",),
+        "a response over the byte cap is parsed instead of rejected",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        '                "Telegram notification failed: invalid JSON response: %s",\n'
+        "                _redact(str(error), token),\n"
+        "            )\n"
+        "            return None\n"
+        '        if isinstance(parsed, dict) and parsed.get("ok") is True:\n'
+        "            return parsed",
+        '                "Telegram notification failed: invalid JSON response: %s",\n'
+        "                _redact(str(error), token),\n"
+        "            )\n"
+        "            return None\n"
+        '        if isinstance(parsed, dict) and parsed.get("ok"):\n'
+        "            return parsed",
+        ("tests.unit.test_telegram_notifications",),
+        "a non-boolean ok value is accepted as delivered",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        token = settings.bot_token\n"
+        '        endpoint = f"{TELEGRAM_API_BASE}/bot{quote(token, safe=\':\')}/{method}"',
+        "        token = settings.bot_token\n"
+        '        endpoint = f"{TELEGRAM_API_BASE}/bot{quote(token, safe=\'\')}/{method}"',
+        ("tests.unit.test_telegram_notifications",),
+        "the bot token colon is percent-encoded into an invalid endpoint",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "            except Exception as error:\n"
+        "                logger.warning(\n"
+        '                    "Telegram notification failed: %s", _redact(str(error), token),\n'
+        "                )\n"
+        "                return None",
+        "            except LookupError as error:\n"
+        "                logger.warning(\n"
+        '                    "Telegram notification failed: %s", _redact(str(error), token),\n'
+        "                )\n"
+        "                return None",
+        ("tests.unit.test_telegram_notifications",),
+        "an outbound Telegram failure escapes the delivery boundary",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "    def redirect_request(\n"
+        "        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str,\n"
+        "    ) -> None:\n"
+        "        return None",
+        "    def redirect_request(\n"
+        "        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str,\n"
+        "    ) -> Any:\n"
+        "        return req",
+        ("tests.unit.test_telegram_notifications",),
+        "a Telegram redirect is followed (the token leaks to another host)",
+    ),
+    Mutant(
+        "src/ai_assistant/settings.py",
+        "        return bool(self.enabled and self.bot_token and self.chat_id)",
+        "        return bool(self.enabled or self.bot_token or self.chat_id)",
+        ("tests.unit.test_telegram_notifications",),
+        "a disabled Telegram client is still treated as configured",
+    ),
+    Mutant(
+        "src/ai_assistant/settings.py",
+        "            timeout_seconds=max(\n"
+        '                1, min(int(values.get("AI_TELEGRAM_TIMEOUT", "10")), 30),\n'
+        "            ),",
+        "            timeout_seconds=max(\n"
+        '                1, min(int(values.get("AI_TELEGRAM_TIMEOUT", "10")), 60),\n'
+        "            ),",
+        ("tests.unit.test_telegram_notifications",),
+        "the Telegram timeout clamp lets a request hang for 60 seconds",
+    ),
+    Mutant(
+        "src/ai_assistant/settings.py",
+        '            enabled=_env_flag("AI_TELEGRAM_ENABLED", True, values),',
+        '            enabled=_env_flag("AI_TELEGRAM_ENABLED", False, values),',
+        ("tests.unit.test_telegram_notifications",),
+        "Telegram notifications are off by default despite configuration",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/context.py",
+        "        return LifecycleNotifier(\n"
+        "            self.notifier, model=model_description(self.llm_runtime),\n"
+        "        )",
+        "        return LifecycleNotifier(\n"
+        "            None, model=model_description(self.llm_runtime),\n"
+        "        )",
+        ("tests.unit.test_telegram_notifications",),
+        "the run context drops its injected notification port",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/service.py",
+        '            "notifier": notifier,',
+        '            "notifier": None,',
+        ("tests.unit.test_telegram_notifications",),
+        "agent sub-services never receive the notification port",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/service.py",
+        "        lifecycle.status(\n"
+        "            status=NotificationStatus.STARTED,\n"
+        "            task_id=session_id,\n"
+        "            task=task,\n"
+        "        )",
+        "        lifecycle.status(\n"
+        "            status=NotificationStatus.CANCELLED,\n"
+        "            task_id=session_id,\n"
+        "            task=task,\n"
+        "        )",
+        ("tests.unit.test_telegram_notifications",),
+        "a started agent run notifies CANCELLED first",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/runner.py",
+        "        if deps.task_coordinator.is_cancelled(session_id):",
+        "        if False:",
+        ("tests.unit.test_telegram_notifications",),
+        "a cancelled run that raises emits an error alert instead of CANCELLED",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/runner.py",
+        "        outcome = (\n"
+        "            NotificationStatus.CANCELLED\n"
+        '            if pending_status == "cancelled"\n'
+        "            else NotificationStatus.WAITING\n"
+        "        )",
+        "        outcome = (\n"
+        "            NotificationStatus.CANCELLED\n"
+        "            if False\n"
+        "            else NotificationStatus.WAITING\n"
+        "        )",
+        ("tests.unit.test_telegram_notifications",),
+        "a cancelled parked run notifies WAITING",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/runner.py",
+        '    if pending_status == "completed":\n'
+        "        deps.lifecycle_notifier.completed(",
+        "    if True:\n"
+        "        deps.lifecycle_notifier.completed(",
+        ("tests.unit.test_telegram_notifications",),
+        "a cancelled terminal run emits a COMPLETED notification",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/approval_service.py",
+        "    def _rejected(self, action: dict[str, Any]) -> dict[str, Any]:\n"
+        "        self._ctx.lifecycle_notifier().status(\n"
+        "            status=NotificationStatus.CANCELLED,",
+        "    def _rejected(self, action: dict[str, Any]) -> dict[str, Any]:\n"
+        "        self._ctx.lifecycle_notifier().status(\n"
+        "            status=NotificationStatus.RUNNING,",
+        ("tests.unit.test_telegram_notifications",),
+        "a rejected approval notifies RUNNING instead of CANCELLED",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/ui_action_service.py",
+        "        notifier = self._ctx.lifecycle_notifier()\n"
+        "        if success:\n"
+        "            notifier.completed(",
+        "        notifier = self._ctx.lifecycle_notifier()\n"
+        "        if True:\n"
+        "            notifier.completed(",
+        ("tests.unit.test_telegram_notifications",),
+        "a failed desktop UI action emits a COMPLETED notification and no alert",
+    ),
+    Mutant(
+        "src/ai_assistant/bootstrap/server.py",
+        "def _create_telegram_notifier(settings: Any) -> Any | None:\n"
+        '    """Construct the Telegram notifier only when it is enabled and configured."""\n'
+        "    if not settings.configured:\n"
+        "        return None",
+        "def _create_telegram_notifier(settings: Any) -> Any | None:\n"
+        '    """Construct the Telegram notifier only when it is enabled and configured."""\n'
+        "    if False:\n"
+        "        return None",
+        ("tests.unit.test_telegram_notifications",),
+        "a disabled or unconfigured Telegram notifier is still constructed",
+    ),
+    Mutant(
+        "src/ai_assistant/bootstrap/server.py",
+        "        telegram_notifier = _create_telegram_notifier(telegram_settings_value)",
+        "        telegram_notifier = None",
+        (
+            "tests.integration.test_real_http_surface.RealChatSurfaceTests."
+            "test_the_composition_root_wires_the_telegram_notifier_from_env",
+        ),
+        "composition reads Telegram settings but never builds the notifier",
+    ),
+    Mutant(
+        "src/ai_assistant/bootstrap/server.py",
+        "            notifier=agent_notifier,",
+        "            notifier=None,",
+        (
+            "tests.integration.test_real_http_surface.RealChatSurfaceTests."
+            "test_the_composition_root_wires_the_telegram_notifier_from_env",
+        ),
+        "composition builds the Telegram notifier but never injects it",
+    ),
+    # ── ADR 0065 follow-up: single-message live edits and token streaming ───
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        key = notification.task_id\n"
+        "        with self._lock:\n"
+        "            if notification.status is NotificationStatus.STARTED:\n"
+        "                self._tracked.pop(key, None)\n"
+        "                tracked = None",
+        "        key = notification.task_id\n"
+        "        with self._lock:\n"
+        "            if False:\n"
+        "                self._tracked.pop(key, None)\n"
+        "                tracked = None",
+        ("tests.unit.test_telegram_notifications",),
+        "a STARTED notification edits the previous run's message instead of opening a fresh one",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if tracked is not None and not notification.stream_text and tracked.stream_text:\n"
+        "            notification = replace(notification, stream_text=tracked.stream_text)",
+        "        if False:\n"
+        "            notification = replace(notification, stream_text=tracked.stream_text)",
+        ("tests.unit.test_telegram_notifications",),
+        "a status edit drops the live streamed preview when its own stream_text is empty",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if tracked is not None and not alert.stream_text and tracked.stream_text:\n"
+        "            alert = replace(alert, stream_text=tracked.stream_text)",
+        "        if False:\n"
+        "            alert = replace(alert, stream_text=tracked.stream_text)",
+        ("tests.unit.test_telegram_notifications",),
+        "an alert drops the run's streamed preview when its own stream_text is empty",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        with self._lock:\n"
+        "            tracked = self._tracked.pop(alert.task_id, None)",
+        "        with self._lock:\n"
+        "            tracked = self._tracked.get(alert.task_id)",
+        ("tests.unit.test_telegram_notifications",),
+        "an alert leaves the run's notification message tracked",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if not delta:\n"
+        "            return True",
+        "        if False:\n"
+        "            return True",
+        ("tests.unit.test_telegram_notifications",),
+        "an empty stream delta triggers an unnecessary Telegram edit",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if tracked is None:\n"
+        "            return False",
+        "        if tracked is None:\n"
+        "            return True",
+        ("tests.unit.test_telegram_notifications",),
+        "a stream delta for an untracked run is reported as delivered",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "            rate_limited\n"
+        "            or now - tracked.last_edit_at < _STREAM_EDIT_INTERVAL_SECONDS",
+        "            rate_limited\n"
+        "            or now - tracked.last_edit_at > _STREAM_EDIT_INTERVAL_SECONDS",
+        ("tests.unit.test_telegram_notifications",),
+        "streamed edits ignore the throttle interval",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "                current = self._tracked.get(task_id)\n"
+        "                if current is not None:\n"
+        "                    current.stream_text = merged",
+        "                current = self._tracked.get(task_id)\n"
+        "                if current is not None:\n"
+        "                    current.stream_text = tracked.stream_text",
+        ("tests.unit.test_telegram_notifications",),
+        "a throttled stream delta discards its accumulated text",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "            if current is not None and current.message_id == tracked.message_id:",
+        "            if current is not None and current.message_id != tracked.message_id:",
+        ("tests.unit.test_telegram_notifications",),
+        "a stale stream edit overwrites a newer tracked message",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        preview = replace(\n"
+        "            tracked.notification,\n"
+        "            duration=tracked.notification.duration + elapsed,\n"
+        "            timestamp=self._wall_clock(),\n"
+        "            stream_text=merged,\n"
+        "        )",
+        "        preview = replace(\n"
+        "            tracked.notification,\n"
+        "            duration=tracked.notification.duration,\n"
+        "            timestamp=self._wall_clock(),\n"
+        "            stream_text=merged,\n"
+        "        )",
+        ("tests.unit.test_telegram_notifications",),
+        "streamed edits freeze the running duration instead of advancing it",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        preview = replace(\n"
+        "            tracked.notification,\n"
+        "            duration=tracked.notification.duration + elapsed,\n"
+        "            timestamp=self._wall_clock(),\n"
+        "            stream_text=merged,\n"
+        "        )",
+        "        preview = replace(\n"
+        "            tracked.notification,\n"
+        "            duration=tracked.notification.duration + elapsed,\n"
+        "            timestamp=tracked.notification.timestamp,\n"
+        "            stream_text=merged,\n"
+        "        )",
+        ("tests.unit.test_telegram_notifications",),
+        "streamed edits freeze the timestamp instead of refreshing the live preview",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if isinstance(value, int) and not isinstance(value, bool):",
+        "        if isinstance(value, int):",
+        ("tests.unit.test_telegram_notifications",),
+        "a boolean message_id is accepted as a real tracked message",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if (\n"
+        "            allow_not_modified\n"
+        "            and isinstance(parsed, dict)\n"
+        '            and "message is not modified" in str(parsed.get("description", "")).lower()\n'
+        "        ):",
+        "        if (\n"
+        "            isinstance(parsed, dict)\n"
+        '            and "message is not modified" in str(parsed.get("description", "")).lower()\n'
+        "        ):",
+        ("tests.unit.test_telegram_notifications",),
+        "a benign not-modified error is accepted for sendMessage too",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        return self._call_api(\"editMessageText\", {\n"
+        "            \"chat_id\": self._settings.chat_id,\n"
+        "            \"message_id\": str(message_id),\n"
+        "            \"text\": text,\n"
+        "        }, allow_not_modified=True,\n"
+        "            wait_for_rate_limit=wait_for_rate_limit) is not None",
+        "        return self._call_api(\"editMessageText\", {\n"
+        "            \"chat_id\": self._settings.chat_id,\n"
+        "            \"message_id\": str(message_id),\n"
+        "            \"text\": text,\n"
+        "        }, allow_not_modified=False,\n"
+        "            wait_for_rate_limit=wait_for_rate_limit) is not None",
+        ("tests.unit.test_telegram_notifications",),
+        "edits do not opt into Telegram's benign not-modified response",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "                self._tracked[notification.task_id] = _TrackedMessage(\n"
+        "                    message_id=tracked.message_id,\n"
+        "                    notification=notification,\n"
+        "                    stream_text=notification.stream_text,\n"
+        "                    last_edit_at=now,\n"
+        "                    recorded_at=now,\n"
+        "                )",
+        "                self._tracked[notification.task_id] = _TrackedMessage(\n"
+        "                    message_id=tracked.message_id,\n"
+        "                    notification=tracked.notification,\n"
+        "                    stream_text=notification.stream_text,\n"
+        "                    last_edit_at=now,\n"
+        "                    recorded_at=now,\n"
+        "                )",
+        ("tests.unit.test_telegram_notifications",),
+        "an edited notification is not saved, so the next edit renders stale fields",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        with self._lock:\n"
+        "            if terminal:\n"
+        "                self._tracked.pop(notification.task_id, None)",
+        "        with self._lock:\n"
+        "            if False:\n"
+        "                self._tracked.pop(notification.task_id, None)",
+        ("tests.unit.test_telegram_notifications",),
+        "a terminal edit leaves the finished run tracked",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if message_id is not None and notification.status not in _TERMINAL_STATUSES:",
+        "        if message_id is not None:",
+        ("tests.unit.test_telegram_notifications",),
+        "a terminal send is tracked as an editable notification",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        token = settings.bot_token\n"
+        '        endpoint = f"{TELEGRAM_API_BASE}/bot{quote(token, safe=\':\')}/{method}"',
+        "        token = settings.bot_token\n"
+        '        endpoint = f"{TELEGRAM_API_BASE}/bot{quote(token, safe=\':\')}/sendMessage"',
+        ("tests.unit.test_telegram_notifications",),
+        "edits target sendMessage instead of the requested Bot API method",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "                self._tracked[notification.task_id] = _TrackedMessage(\n"
+        "                    message_id=tracked.message_id,\n"
+        "                    notification=notification,\n"
+        "                    stream_text=notification.stream_text,\n"
+        "                    last_edit_at=now,\n"
+        "                    recorded_at=now,\n"
+        "                )",
+        "                self._tracked[notification.task_id] = _TrackedMessage(\n"
+        "                    message_id=tracked.message_id,\n"
+        "                    notification=notification,\n"
+        "                    stream_text=tracked.stream_text,\n"
+        "                    last_edit_at=now,\n"
+        "                    recorded_at=now,\n"
+        "                )",
+        ("tests.unit.test_telegram_notifications",),
+        "an edited notification drops the stream text carried by the status update",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/notifications.py",
+        "        if self._port is None or not delta:\n"
+        "            return",
+        "        if self._port is None:\n"
+        "            return",
+        ("tests.unit.test_telegram_notifications",),
+        "stream_delta forwards empty deltas to the notification port",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/notifications.py",
+        "        self._stream_text += delta",
+        "        self._stream_text = delta",
+        ("tests.unit.test_telegram_notifications",),
+        "stream_delta overwrites instead of accumulating the streamed preview",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/notifications.py",
+        "        try:\n"
+        "            self._port.stream(task_id, delta)\n"
+        "        except Exception:\n"
+        '            logger.warning("Agent stream notification failed", exc_info=True)',
+        "        try:\n"
+        "            self._port.stream(task_id, delta)\n"
+        "        except LookupError:\n"
+        '            logger.warning("Agent stream notification failed", exc_info=True)',
+        ("tests.unit.test_telegram_notifications",),
+        "a raising stream port aborts the agent run",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/notifications.py",
+        "        if status is NotificationStatus.STARTED:\n"
+        '            self._stream_text = ""',
+        "        if False:\n"
+        '            self._stream_text = ""',
+        ("tests.unit.test_telegram_notifications",),
+        "a new run inherits the previous run's streamed preview",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/notifications.py",
+        '            output=output or "N/A",\n'
+        "            summary=summary or _DEFAULT_SUMMARY[status],\n"
+        "            stream_text=self._stream_text,",
+        '            output=output or "N/A",\n'
+        "            summary=summary or _DEFAULT_SUMMARY[status],\n"
+        '            stream_text="",',
+        ("tests.unit.test_telegram_notifications",),
+        "lifecycle notifications omit the accumulated streamed preview",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/notifications.py",
+        "            retry_limit=retry_limit,\n"
+        "            stream_text=self._stream_text,",
+        "            retry_limit=retry_limit,\n"
+        '            stream_text="",',
+        ("tests.unit.test_telegram_notifications",),
+        "lifecycle alerts omit the accumulated streamed preview",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/notifications.py",
+        "            duration_seconds=duration_seconds,\n"
+        "            progress=75,\n"
+        "        )",
+        "            duration_seconds=duration_seconds,\n"
+        "            progress=25,\n"
+        "        )",
+        ("tests.unit.test_telegram_notifications",),
+        "completed runs skip the 75% running milestone",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/runner.py",
+        "    deps.lifecycle_notifier.status(\n"
+        "        status=NotificationStatus.RUNNING,\n"
+        "        task_id=session_id,\n"
+        "        task=task,\n"
+        "        duration_seconds=max(0.0, time.monotonic() - request_started),\n"
+        "        progress=50,\n"
+        "    )",
+        "    deps.lifecycle_notifier.status(\n"
+        "        status=NotificationStatus.RUNNING,\n"
+        "        task_id=session_id,\n"
+        "        task=task,\n"
+        "        duration_seconds=max(0.0, time.monotonic() - request_started),\n"
+        "        progress=25,\n"
+        "    )",
+        ("tests.unit.test_telegram_notifications",),
+        "the runner skips the 50% running milestone before the graph",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/approval_service.py",
+        "        self._ctx.lifecycle_notifier().status(\n"
+        "            status=NotificationStatus.RUNNING,\n"
+        '            task_id=action.get("session_id", ""),\n'
+        '            task=action.get("task", ""),\n'
+        "            progress=50,\n"
+        "        )",
+        "        self._ctx.lifecycle_notifier().status(\n"
+        "            status=NotificationStatus.RUNNING,\n"
+        '            task_id=action.get("session_id", ""),\n'
+        '            task=action.get("task", ""),\n'
+        "            progress=25,\n"
+        "        )",
+        ("tests.unit.test_telegram_notifications",),
+        "an approved action resumes at the wrong progress milestone",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/ui_action_service.py",
+        "        self._ctx.lifecycle_notifier().status(\n"
+        "            status=NotificationStatus.RUNNING,\n"
+        '            task_id=action["session_id"],\n'
+        '            task=action.get("task", ""),\n'
+        "            progress=50,\n"
+        "        )",
+        "        self._ctx.lifecycle_notifier().status(\n"
+        "            status=NotificationStatus.RUNNING,\n"
+        '            task_id=action["session_id"],\n'
+        '            task=action.get("task", ""),\n'
+        "            progress=25,\n"
+        "        )",
+        ("tests.unit.test_telegram_notifications",),
+        "a resumed desktop action reports the wrong progress milestone",
+    ),
+    Mutant(
+        "src/ai_assistant/domain/notifications.py",
+        "    if len(text) <= STREAM_TEXT_LIMIT:\n"
+        "        return text",
+        "    if len(text) < STREAM_TEXT_LIMIT:\n"
+        "        return text",
+        ("tests.unit.test_telegram_notifications",),
+        "stream text exactly at the cap is ellipsized",
+    ),
+    Mutant(
+        "src/ai_assistant/domain/notifications.py",
+        '    return f"…{text[-STREAM_TEXT_LIMIT:]}"',
+        '    return f"…{text[:STREAM_TEXT_LIMIT]}"',
+        ("tests.unit.test_telegram_notifications",),
+        "stream text keeps the head of the overflow instead of its latest tail",
+    ),
+    Mutant(
+        "src/ai_assistant/domain/notifications.py",
+        "    if notification.status is NotificationStatus.COMPLETED:\n"
+        "        return notification.summary if notification.summary.strip() else stream_preview\n"
+        "    return stream_preview if has_stream else notification.summary",
+        "    if notification.status is NotificationStatus.COMPLETED:\n"
+        "        return notification.summary if notification.summary.strip() else stream_preview\n"
+        "    return notification.summary",
+        ("tests.unit.test_telegram_notifications",),
+        "notifications ignore live streamed text inside the merged Summary section",
+    ),
+    Mutant(
+        "src/ai_assistant/domain/notifications.py",
+        "    if alert.stream_text:\n"
+        "        lines.extend([\n"
+        '            "",\n'
+        '            "📡 Streaming:",\n'
+        "            format_stream_text(alert.stream_text),\n"
+        "        ])",
+        "    if False:\n"
+        "        lines.extend([\n"
+        '            "",\n'
+        '            "📡 Streaming:",\n'
+        "            format_stream_text(alert.stream_text),\n"
+        "        ])",
+        ("tests.unit.test_telegram_notifications",),
+        "alerts omit the live streaming section",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/graph_wiring.py",
+        "    def emit_delta(delta: str) -> None:\n"
+        "        if not delta:\n"
+        "            return",
+        "    def emit_delta(delta: str) -> None:\n"
+        "        if False:\n"
+        "            return",
+        ("tests.unit.test_graph_wiring_streaming",),
+        "an empty stream delta is forwarded to the notification",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/graph_wiring.py",
+        "        deps.lifecycle_notifier.stream_delta(task_id=session_id, delta=delta)",
+        "        pass",
+        ("tests.unit.test_graph_wiring_streaming",),
+        "token deltas never reach the lifecycle notifier without an HTTP event sink",
+    ),
+    # ── ADR 0065 follow-up: Telegram 429 retry_after handling ────────────────
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if isinstance(value, bool):\n"
+        "            return None",
+        "        if False:\n"
+        "            return None",
+        ("tests.unit.test_telegram_notifications",),
+        "a boolean retry_after is accepted as a numeric delay",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        try:\n"
+        "            seconds = float(value)  # type: ignore[arg-type]\n"
+        "        except (TypeError, ValueError):\n"
+        "            return None",
+        "        try:\n"
+        "            seconds = float(value)  # type: ignore[arg-type]\n"
+        "        except ValueError:\n"
+        "            return None",
+        ("tests.unit.test_telegram_notifications",),
+        "a non-numeric retry_after escapes the parser instead of falling back",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if not math.isfinite(seconds) or seconds <= 0.0:",
+        "        if not math.isfinite(seconds):",
+        ("tests.unit.test_telegram_notifications",),
+        "a zero or negative retry_after is accepted",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if not math.isfinite(seconds) or seconds <= 0.0:",
+        "        if not math.isfinite(seconds) and seconds <= 0.0:",
+        ("tests.unit.test_telegram_notifications",),
+        "a non-finite retry_after is accepted",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if error.code != 429:\n"
+        "            return None",
+        "        if False:\n"
+        "            return None",
+        ("tests.unit.test_telegram_notifications",),
+        "non-429 HTTP errors are treated as retryable rate limits",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        try:\n"
+        "            body = error.read(_MAX_RESPONSE_BYTES)\n"
+        "        except Exception:\n"
+        "            body = b\"\"",
+        "        try:\n"
+        "            body = error.read(_MAX_RESPONSE_BYTES)\n"
+        "        except LookupError:\n"
+        "            body = b\"\"",
+        ("tests.unit.test_telegram_notifications",),
+        "a failing rate-limit body read escapes the retry parser",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "            try:\n"
+        "                parsed = json.loads(body.decode(\"utf-8\", errors=\"replace\"))\n"
+        "            except ValueError:\n"
+        "                parsed = None",
+        "            try:\n"
+        "                parsed = json.loads(body.decode(\"utf-8\", errors=\"replace\"))\n"
+        "            except LookupError:\n"
+        "                parsed = None",
+        ("tests.unit.test_telegram_notifications",),
+        "a non-JSON rate-limit body escapes the retry parser",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "                if isinstance(parameters, dict):\n"
+        "                    candidates.append(parameters.get(\"retry_after\"))",
+        "                if True:\n"
+        "                    candidates.append(parameters.get(\"retry_after\"))",
+        ("tests.unit.test_telegram_notifications",),
+        "a non-object parameters field is dereferenced as a mapping",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        '        candidates.append(headers.get("Retry-After"))',
+        "        candidates.append(None)",
+        ("tests.unit.test_telegram_notifications",),
+        "the Retry-After response header is ignored",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "                return min(seconds, _MAX_RETRY_AFTER_SECONDS)",
+        "                return seconds",
+        ("tests.unit.test_telegram_notifications",),
+        "a huge retry_after blocks the worker without the upper bound",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        return _DEFAULT_RETRY_AFTER_SECONDS",
+        "        return 0.0",
+        ("tests.unit.test_telegram_notifications",),
+        "a 429 without a usable retry delay retries immediately",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        with self._lock:\n"
+        "            self._rate_limited_until = max(self._rate_limited_until, until)",
+        "        with self._lock:\n"
+        "            self._rate_limited_until = until",
+        ("tests.unit.test_telegram_notifications",),
+        "a shorter retry_after shortens the existing cooldown",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        return max(0.0, remaining)",
+        "        return remaining",
+        ("tests.unit.test_telegram_notifications",),
+        "an expired cooldown reports a negative wait time",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if delay > 0.0:\n"
+        "            if not wait_for_rate_limit:\n"
+        "                return None\n"
+        "            self._sleep(delay)",
+        "        if delay >= 0.0:\n"
+        "            if not wait_for_rate_limit:\n"
+        "                return None\n"
+        "            self._sleep(delay)",
+        ("tests.unit.test_telegram_notifications",),
+        "every request sleeps even when there is no active cooldown",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if delay > 0.0:\n"
+        "            if not wait_for_rate_limit:\n"
+        "                return None\n"
+        "            self._sleep(delay)",
+        "        if delay > 0.0:\n"
+        "            if False:\n"
+        "                return None\n"
+        "            self._sleep(delay)",
+        ("tests.unit.test_telegram_notifications",),
+        "a stream edit waits out the cooldown instead of coalescing",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if delay > 0.0:\n"
+        "            if not wait_for_rate_limit:\n"
+        "                return None\n"
+        "            self._sleep(delay)",
+        "        if delay > 0.0:\n"
+        "            if not wait_for_rate_limit:\n"
+        "                return None\n"
+        "            pass",
+        ("tests.unit.test_telegram_notifications",),
+        "a rate-limited request is sent before its cooldown expires",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "                if retry_after is None:\n"
+        "                    logger.warning(\n"
+        '                        "Telegram notification failed: %s",\n'
+        "                        _redact(str(error), token),\n"
+        "                    )\n"
+        "                    return None",
+        "                if False:\n"
+        "                    logger.warning(\n"
+        '                        "Telegram notification failed: %s",\n'
+        "                        _redact(str(error), token),\n"
+        "                    )\n"
+        "                    return None",
+        ("tests.unit.test_telegram_notifications",),
+        "a non-429 HTTP error is treated as a rate limit",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "                self._defer_for_rate_limit(retry_after)",
+        "                pass",
+        ("tests.unit.test_telegram_notifications",),
+        "a 429 response does not record the retry_after cooldown",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "                if not wait_for_rate_limit:\n"
+        "                    logger.info(\n"
+        '                        "Telegram stream edit deferred by rate limit: retry after %ss",\n'
+        "                        retry_after,\n"
+        "                    )\n"
+        "                    return None",
+        "                if False:\n"
+        "                    logger.info(\n"
+        '                        "Telegram stream edit deferred by rate limit: retry after %ss",\n'
+        "                        retry_after,\n"
+        "                    )\n"
+        "                    return None",
+        ("tests.unit.test_telegram_notifications",),
+        "a rate-limited stream edit blocks to retry instead of deferring",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "                if retried:\n"
+        "                    logger.warning(\n"
+        '                        "Telegram notification failed: %s",\n'
+        "                        _redact(str(error), token),\n"
+        "                    )\n"
+        "                    return None",
+        "                if not retried:\n"
+        "                    logger.warning(\n"
+        '                        "Telegram notification failed: %s",\n'
+        "                        _redact(str(error), token),\n"
+        "                    )\n"
+        "                    return None",
+        ("tests.unit.test_telegram_notifications",),
+        "a rate-limited notification gives up before its retry",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "                self._sleep(retry_after)",
+        "                self._sleep(0.0)",
+        ("tests.unit.test_telegram_notifications",),
+        "the 429 retry ignores the server's retry_after delay",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if (\n"
+        "            rate_limited\n"
+        "            or now - tracked.last_edit_at < _STREAM_EDIT_INTERVAL_SECONDS\n"
+        "        ):",
+        "        if (\n"
+        "            False\n"
+        "            or now - tracked.last_edit_at < _STREAM_EDIT_INTERVAL_SECONDS\n"
+        "        ):",
+        ("tests.unit.test_telegram_notifications",),
+        "a stream delta ignores an active rate-limit cooldown",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        }, allow_not_modified=True,\n"
+        "            wait_for_rate_limit=wait_for_rate_limit) is not None",
+        "        }, allow_not_modified=True,\n"
+        "            wait_for_rate_limit=True) is not None",
+        ("tests.unit.test_telegram_notifications",),
+        "a stream edit is allowed to block waiting for a rate limit",
+    ),
+    # ── ADR 0066: Telegram two-way chat (inbound polling and replies) ───────
+    Mutant(
+        "src/ai_assistant/domain/telegram.py",
+        '        cut = window.rfind("\\n")',
+        '        cut = window.rfind(" ")',
+        ("tests.unit.test_telegram_inbound",),
+        "reply chunks split on spaces before newlines",
+    ),
+    Mutant(
+        "src/ai_assistant/domain/telegram.py",
+        "        if cut <= 0:\n"
+        '            cut = window.rfind(" ")',
+        "        if cut <= 0:\n"
+        "            cut = -1",
+        ("tests.unit.test_telegram_inbound",),
+        "reply chunking ignores space boundaries and hard-cuts mid-word",
+    ),
+    Mutant(
+        "src/ai_assistant/domain/telegram.py",
+        "        if cut <= 0:\n"
+        "            cut = limit",
+        "        if cut <= 0:\n"
+        "            cut = limit + 1",
+        ("tests.unit.test_telegram_inbound",),
+        "a hard-cut reply chunk exceeds Telegram's length limit",
+    ),
+    Mutant(
+        "src/ai_assistant/domain/telegram.py",
+        "        chunks.append(remaining[:cut])\n"
+        "        remaining = remaining[cut:]",
+        "        chunks.append(remaining[:cut])\n"
+        "        remaining = remaining[cut + 1:]",
+        ("tests.unit.test_telegram_inbound",),
+        "reply chunking drops characters at every boundary",
+    ),
+    Mutant(
+        "src/ai_assistant/domain/telegram.py",
+        "    if remaining:\n"
+        "        chunks.append(remaining)",
+        "    if remaining and chunks:\n"
+        "        chunks.append(remaining)",
+        ("tests.unit.test_telegram_inbound",),
+        "a short unsplit reply is never sent",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        chunks = split_telegram_message(text)\n"
+        "        return all(self._send_text(chunk) for chunk in chunks)",
+        "        return self._send_text(text)",
+        ("tests.unit.test_telegram_inbound",),
+        "Telegram chat replies are sent as one oversized message",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        chunks = split_telegram_message(text)\n"
+        "        return all(self._send_text(chunk) for chunk in chunks)",
+        "        chunks = split_telegram_message(text)\n"
+        "        return any(self._send_text(chunk) for chunk in chunks)",
+        ("tests.unit.test_telegram_inbound",),
+        "a rejected reply chunk no longer aborts delivery",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if not self._settings.configured:\n"
+        '            logger.info("Telegram polling skipped: not configured")\n'
+        "            return []",
+        "        if False:\n"
+        '            logger.info("Telegram polling skipped: not configured")\n'
+        "            return []",
+        ("tests.unit.test_telegram_inbound",),
+        "an unconfigured Telegram poller still opens a getUpdates request",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if self._offset is None or next_offset > self._offset:",
+        "        if self._offset is None or next_offset < self._offset:",
+        ("tests.unit.test_telegram_inbound",),
+        "the getUpdates offset moves backwards on out-of-order updates",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if not isinstance(value, int) or isinstance(value, bool):\n"
+        "            return None",
+        "        if not isinstance(value, int):\n"
+        "            return None",
+        ("tests.unit.test_telegram_inbound",),
+        "a boolean update id is accepted as a real Telegram update",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if str(chat_id) != self._settings.chat_id:\n"
+        "            return None",
+        "        if False:\n"
+        "            return None",
+        ("tests.unit.test_telegram_inbound",),
+        "messages from an unauthorized chat are accepted",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if not isinstance(chat_id, int) or isinstance(chat_id, bool):\n"
+        "            return None",
+        "        if not isinstance(chat_id, int):\n"
+        "            return None",
+        ("tests.unit.test_telegram_inbound",),
+        "a boolean chat id can match the configured chat allowlist",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        text = text.strip()\n"
+        "        return text or None",
+        "        text = text\n"
+        "        return text or None",
+        ("tests.unit.test_telegram_inbound",),
+        "inbound message text keeps surrounding whitespace",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        text = text.strip()\n"
+        "        return text or None",
+        "        text = text.strip()\n"
+        "        return text",
+        ("tests.unit.test_telegram_inbound",),
+        "a whitespace-only Telegram message reaches the agent",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if not isinstance(updates, list):\n"
+        '            logger.warning("Telegram getUpdates returned a non-list result")\n'
+        "            return []",
+        "        if False:\n"
+        '            logger.warning("Telegram getUpdates returned a non-list result")\n'
+        "            return []",
+        ("tests.unit.test_telegram_inbound",),
+        "a malformed getUpdates result is silently accepted",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if len(payload) > _MAX_INBOUND_RESPONSE_BYTES:",
+        "        if len(payload) > _MAX_INBOUND_RESPONSE_BYTES + 1:",
+        ("tests.unit.test_telegram_inbound",),
+        "an oversized getUpdates response is parsed instead of rejected",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "                payload = response.read(_MAX_INBOUND_RESPONSE_BYTES + 1)",
+        "                payload = response.read(_MAX_INBOUND_RESPONSE_BYTES)",
+        ("tests.unit.test_telegram_inbound",),
+        "an oversized getUpdates response is truncated to the accepted size",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        try:\n"
+        "            with self._open(\n"
+        "                request, timeout=_GET_UPDATES_REQUEST_TIMEOUT_SECONDS,\n"
+        "            ) as response:\n"
+        "                payload = response.read(_MAX_INBOUND_RESPONSE_BYTES + 1)\n"
+        "        except Exception as error:\n",
+        "        try:\n"
+        "            with self._open(\n"
+        "                request, timeout=_GET_UPDATES_REQUEST_TIMEOUT_SECONDS,\n"
+        "            ) as response:\n"
+        "                payload = response.read(_MAX_INBOUND_RESPONSE_BYTES + 1)\n"
+        "        except LookupError as error:\n",
+        ("tests.unit.test_telegram_inbound",),
+        "an inbound Telegram polling failure escapes the adapter",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "                request, timeout=_GET_UPDATES_REQUEST_TIMEOUT_SECONDS,",
+        "                request, timeout=self._settings.timeout_seconds,",
+        ("tests.unit.test_telegram_inbound",),
+        "a getUpdates long-poll request can hang for the full send timeout",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        token = self._settings.bot_token\n"
+        "        endpoint = f\"{TELEGRAM_API_BASE}/bot{quote(token, safe=\':\')}/{method}\"",
+        "        token = self._settings.bot_token\n"
+        "        endpoint = f\"{TELEGRAM_API_BASE}/bot{quote(token, safe=\'\')}/{method}\"",
+        ("tests.unit.test_telegram_inbound",),
+        "the getUpdates endpoint percent-encodes the bot token colon",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        '        if isinstance(parsed, dict) and parsed.get("ok") is True:\n'
+        "            return parsed\n"
+        '        ok_value = parsed.get("ok") if isinstance(parsed, dict) else "non-object"\n'
+        '        logger.warning("Telegram getUpdates rejected by API: ok=%s", ok_value)',
+        '        if isinstance(parsed, dict) and parsed.get("ok"):\n'
+        "            return parsed\n"
+        '        ok_value = parsed.get("ok") if isinstance(parsed, dict) else "non-object"\n'
+        '        logger.warning("Telegram getUpdates rejected by API: ok=%s", ok_value)',
+        ("tests.unit.test_telegram_inbound",),
+        "a non-boolean getUpdates ok value is accepted",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if self._offset is not None:\n"
+        '            fields["offset"] = str(self._offset)',
+        "        if False:\n"
+        '            fields["offset"] = str(self._offset)',
+        ("tests.unit.test_telegram_inbound",),
+        "the getUpdates poller never sends the next offset",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "            if self._thread is not None or self._stop.is_set():\n"
+        "                return False",
+        "            if self._thread is not None:\n"
+        "                return False",
+        ("tests.unit.test_telegram_inbound",),
+        "a closed Telegram polling worker can be started again",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "            if self._thread is not None or self._stop.is_set():\n"
+        "                return False",
+        "            if self._stop.is_set():\n"
+        "                return False",
+        ("tests.unit.test_telegram_inbound",),
+        "a Telegram polling worker can start two polling threads",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "            thread.start()\n"
+        "            self._thread = thread",
+        "            self._thread = thread\n"
+        "            thread.start()",
+        ("tests.unit.test_telegram_inbound",),
+        "a failed polling thread start leaves the worker marked as started",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        self._stop.set()\n"
+        "        with self._lock:",
+        "        with self._lock:",
+        ("tests.unit.test_telegram_inbound",),
+        "closing a Telegram polling worker never signals it to stop",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        thread.join(max(0.0, timeout_seconds))",
+        "        thread.join()",
+        ("tests.unit.test_telegram_inbound",),
+        "shutdown waits unboundedly for the Telegram polling thread",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        return not thread.is_alive()",
+        "        return True",
+        ("tests.unit.test_telegram_inbound",),
+        "a still-running Telegram polling worker is reported as drained",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "            for message in messages:\n"
+        "                if self._stop.is_set():\n"
+        "                    return",
+        "            for message in messages:\n"
+        "                if False:\n"
+        "                    return",
+        ("tests.unit.test_telegram_inbound",),
+        "a stopping Telegram poller still processes queued messages",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        except Exception as error:\n"
+        "            logger.warning(\n"
+        '                "Telegram inbound polling failed: %s", type(error).__name__,\n'
+        "            )",
+        "        except Exception as error:\n"
+        "            logger.warning(\n"
+        '                "Telegram inbound polling failed: %s", str(error),\n'
+        "            )",
+        ("tests.unit.test_telegram_inbound",),
+        "an inbound polling failure logs the raw error detail",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        except Exception as error:\n"
+        "            logger.warning(\n"
+        '                "Telegram inbound handler failed: %s", type(error).__name__,\n'
+        "            )\n"
+        "            reply = _HANDLER_ERROR_REPLY",
+        "        except LookupError as error:\n"
+        "            logger.warning(\n"
+        '                "Telegram inbound handler failed: %s", type(error).__name__,\n'
+        "            )\n"
+        "            reply = _HANDLER_ERROR_REPLY",
+        ("tests.unit.test_telegram_inbound",),
+        "a throwing Telegram chat handler escapes the polling worker",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "            reply = _HANDLER_ERROR_REPLY",
+        "            return",
+        ("tests.unit.test_telegram_inbound",),
+        "a failed Telegram chat turn gets no error reply to the user",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        if not reply.strip():\n"
+        "            return",
+        "        if not reply:\n"
+        "            return",
+        ("tests.unit.test_telegram_inbound",),
+        "a whitespace-only Telegram reply is still sent",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/telegram.py",
+        "        except Exception as error:\n"
+        "            logger.warning(\n"
+        '                "Telegram inbound reply failed: %s", type(error).__name__,\n'
+        "            )",
+        "        except LookupError as error:\n"
+        "            logger.warning(\n"
+        '                "Telegram inbound reply failed: %s", type(error).__name__,\n'
+        "            )",
+        ("tests.unit.test_telegram_inbound",),
+        "a throwing Telegram reply send escapes the polling worker",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/telegram_chat.py",
+        '    return f"telegram:{chat_id}"[:128]',
+        '    return f"telegram:{chat_id}"',
+        ("tests.unit.test_telegram_inbound",),
+        "a Telegram chat session id can exceed the request schema limit",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/telegram_chat.py",
+        "            owner=DEFAULT_MEMORY_OWNER,",
+        '            owner="anonymous",',
+        ("tests.unit.test_telegram_inbound",),
+        "an inbound Telegram chat run uses a guessed memory owner",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/telegram_chat.py",
+        '            client_host="telegram",',
+        '            client_host="unknown",',
+        ("tests.unit.test_telegram_inbound",),
+        "the agent run does not record Telegram as its client host",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/telegram_chat.py",
+        '        answer = latest_final_answer(result.get("steps"))',
+        '        answer = latest_final_answer(result.get("messages"))',
+        ("tests.unit.test_telegram_inbound",),
+        "the Telegram reply ignores the run's final answer steps",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/telegram_chat.py",
+        "        return answer or EMPTY_REPLY",
+        "        return answer",
+        ("tests.unit.test_telegram_inbound",),
+        "an answerless Telegram run sends an empty message",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/service.py",
+        "    for step in reversed(steps):",
+        "    for step in steps:",
+        ("tests.unit.test_telegram_inbound",),
+        "the final answer is taken from the first step instead of the latest",
+    ),
+    Mutant(
+        "src/ai_assistant/bootstrap/server.py",
+        "    if not settings.configured or client is None:\n"
+        "        return None",
+        "    if not settings.configured and client is None:\n"
+        "        return None",
+        ("tests.unit.test_telegram_inbound",),
+        "the polling worker is built without a configured client",
+    ),
+    Mutant(
+        "src/ai_assistant/bootstrap/server.py",
+        "    return TelegramPollingWorker(\n"
+        "        TelegramUpdatePoller(settings),\n"
+        "        client.send_message,\n"
+        "        TelegramChatHandler(agent_service),\n"
+        "    )",
+        "    return TelegramPollingWorker(\n"
+        "        TelegramUpdatePoller(settings),\n"
+        "        client.notify,\n"
+        "        TelegramChatHandler(agent_service),\n"
+        "    )",
+        ("tests.unit.test_telegram_inbound",),
+        "inbound Telegram replies are sent through the notification port",
+    ),
+    Mutant(
+        "src/ai_assistant/bootstrap/server.py",
+        "        telegram_polling_worker = _create_telegram_polling_worker(\n"
+        "            telegram_settings_value, telegram_notifier, agent_service,\n"
+        "        )",
+        "        telegram_polling_worker = None",
+        (
+            "tests.integration.test_real_http_surface.RealChatSurfaceTests."
+            "test_the_composition_root_wires_the_telegram_notifier_from_env",
+        ),
+        "composition reads Telegram settings but never builds the inbound worker",
+    ),
+    Mutant(
+        "src/ai_assistant/bootstrap/server.py",
+        "        attempt.polling_worker = telegram_polling_worker",
+        "        attempt.polling_worker = None",
+        (
+            "tests.integration.test_composition_root_bootstrap."
+            "LazyCompositionTests."
+            "test_failed_composition_rolls_back_the_telegram_polling_worker",
+        ),
+        "a failed composition leaks the allocated Telegram polling worker",
+    ),
+    Mutant(
+        "src/ai_assistant/bootstrap/lifecycle.py",
+        "        if worker is None:\n"
+        "            continue",
+        "        if worker is None:\n"
+        "            return False",
+        ("tests.integration.test_server_module",),
+        "lifespan reports a failure when inbound Telegram is not configured",
+    ),
+    Mutant(
+        "src/ai_assistant/bootstrap/lifecycle.py",
+        "            if worker.start() is False:\n"
+        "                started = False",
+        "            if False:\n"
+        "                started = False",
+        ("tests.integration.test_server_module",),
+        "a refused Telegram polling start is reported as running",
+    ),
+    Mutant(
+        "src/ai_assistant/bootstrap/lifecycle.py",
+        "        except Exception as error:\n"
+        '            logger.warning(f"Starting {label} failed: {error}")\n'
+        "            started = False",
+        "        except LookupError as error:\n"
+        '            logger.warning(f"Starting {label} failed: {error}")\n'
+        "            started = False",
+        ("tests.integration.test_server_module",),
+        "a throwing Telegram polling start aborts server startup",
+    ),
+    Mutant(
+        "src/ai_assistant/bootstrap/lifecycle.py",
+        "    return (\n"
+        "        polling_drained and slack_drained and streams_drained and tasks_drained and tools_drained\n"
+        "    )",
+        "    return streams_drained and tasks_drained and tools_drained",
+        ("tests.integration.test_server_module",),
+        "shutdown closes shared stores while the Telegram poller did not drain",
+    ),
+    Mutant(
+        "src/ai_assistant/bootstrap/lifecycle.py",
+        "        True\n"
+        "        if polling_worker is None",
+        "        False\n"
+        "        if polling_worker is None",
+        ("tests.integration.test_server_module",),
+        "shutdown treats an absent Telegram poller as an undrained worker",
+    ),
+    # ── Slack notifications and multi-channel fan-out (ADR 0067) ────────────
+    Mutant(
+        "src/ai_assistant/adapters/slack.py",
+        "    def redirect_request(\n"
+        "        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str,\n"
+        "    ) -> None:\n"
+        "        return None",
+        "    def redirect_request(\n"
+        "        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str,\n"
+        "    ) -> Any:\n"
+        "        return req",
+        ("tests.unit.test_slack_notifications",),
+        "Slack adapter follows redirects with the bearer token",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/slack.py",
+        "    return (\n"
+        '        text.replace("&", "&amp;")\n'
+        '        .replace("<", "&lt;")\n'
+        '        .replace(">", "&gt;")\n'
+        "    )",
+        "    return text",
+        ("tests.unit.test_slack_notifications",),
+        "Slack adapter skips escaping control characters for untrusted text",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/slack.py",
+        "    if abs(current - sent_at) > tolerance_seconds:\n"
+        "        return False",
+        "    if False:\n"
+        "        return False",
+        ("tests.unit.test_slack_notifications",),
+        "Slack webhook signature verification ignores replay window",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/slack.py",
+        "    return hmac.compare_digest(expected, signature)",
+        "    return True",
+        ("tests.unit.test_slack_notifications",),
+        "Slack webhook signature verification accepts any signature",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/slack.py",
+        "        if not settings.configured:\n"
+        '            logger.info("Slack notification skipped: not configured")\n'
+        "            return None",
+        "        if False:\n"
+        '            logger.info("Slack notification skipped: not configured")\n'
+        "            return None",
+        ("tests.unit.test_slack_notifications",),
+        "unconfigured Slack client attempts outbound network requests",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/slack.py",
+        "            if len(payload) > _MAX_RESPONSE_BYTES:",
+        "            if False:",
+        ("tests.unit.test_slack_notifications",),
+        "Slack adapter skips maximum response size check",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/slack.py",
+        '        if isinstance(parsed, dict) and parsed.get("ok") is True:\n'
+        "            return parsed",
+        "        if isinstance(parsed, dict):\n"
+        "            return parsed",
+        ("tests.unit.test_slack_notifications",),
+        "Slack adapter treats ok=false API responses as success",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/slack.py",
+        "        if error.code != 429:\n"
+        "            return None",
+        "        if False:\n"
+        "            return None",
+        ("tests.unit.test_slack_notifications",),
+        "Slack adapter treats non-429 HTTP errors as rate limits",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/slack.py",
+        "            return min(seconds, _MAX_RETRY_AFTER_SECONDS)",
+        "            return seconds",
+        ("tests.unit.test_slack_notifications",),
+        "Slack adapter trusts unbounded Retry-After header values",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/slack.py",
+        "            if current is not None and current.ts == tracked.ts:",
+        "            if current is not None:",
+        ("tests.unit.test_slack_notifications",),
+        "Slack stream edit overwrites a newer tracked message",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/notifications.py",
+        '            self._deliver(port.notify, "notification", notification)\n'
+        "            for port in self._ports\n"
+        "        ]\n"
+        "        return bool(results) and all(results)",
+        '            self._deliver(port.notify, "notification", notification)\n'
+        "            for port in self._ports\n"
+        "        ]\n"
+        "        return bool(results) and any(results)",
+        ("tests.unit.test_slack_notifications",),
+        "CompositeNotifier reports success when one transport failed",
+    ),
+    Mutant(
+        "src/ai_assistant/bootstrap/server.py",
+        "    if len(active) == 1:\n"
+        "        return active[0]",
+        "    if False:\n"
+        "        return active[0]",
+        ("tests.unit.test_slack_notifications", "tests.integration.test_real_http_surface"),
+        "single configured notifier gets wrapped unnecessarily in CompositeNotifier",
+    ),
+    # ── Slack two-way chat via Socket Mode (ADR 0068) ───────────────────────
+    Mutant(
+        "src/ai_assistant/adapters/slack.py",
+        "        if task_id.startswith(\"slack:\"):\n"
+        "            candidate = task_id.removeprefix(\"slack:\")\n"
+        "            if candidate in channels:\n"
+        "                return (candidate,)",
+        "        if False:\n"
+        "            candidate = task_id.removeprefix(\"slack:\")\n"
+        "            if candidate in channels:\n"
+        "                return (candidate,)",
+        ("tests.unit.test_slack_notifications",),
+        "Slack adapter broadcasts Slack-originated runs to both channel and DM",
+    ),
+    Mutant(
+        "src/ai_assistant/domain/slack.py",
+        "    channel = event.get(\"channel\")\n"
+        "    if not isinstance(channel, str) or channel not in allowed_channel_ids:\n"
+        "        return None",
+        "    channel = event.get(\"channel\")\n"
+        "    if not isinstance(channel, str):\n"
+        "        return None",
+        ("tests.unit.test_slack_inbound",),
+        "Slack inbound parser accepts messages from unauthorized channels",
+    ),
+    Mutant(
+        "src/ai_assistant/domain/slack.py",
+        '    if event.get("bot_id") or event.get("subtype"):\n'
+        "        return None",
+        "    if False:\n"
+        "        return None",
+        ("tests.unit.test_slack_inbound",),
+        "Slack inbound parser replies to bot messages or subtypes",
+    ),
+    Mutant(
+        "src/ai_assistant/domain/slack.py",
+        '    if bot_user_id and event.get("user") == bot_user_id:\n'
+        "        return None",
+        "    if False:\n"
+        "        return None",
+        ("tests.unit.test_slack_inbound",),
+        "Slack inbound parser accepts the bot's own user id",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/slack_socket.py",
+        '    if not isinstance(url, str) or not url.startswith("wss://"):\n'
+        '        logger.warning("Slack Socket Mode open returned an invalid URL")\n'
+        "        return None",
+        "    if not isinstance(url, str):\n"
+        '        logger.warning("Slack Socket Mode open returned an invalid URL")\n'
+        "        return None",
+        ("tests.unit.test_slack_inbound",),
+        "Slack Socket Mode accepts non-TLS websocket URLs",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/slack_socket.py",
+        "            if b1 & 0x80:\n"
+        '                msg = "Unexpected masked frame from server"\n'
+        "                raise ValueError(msg)",
+        "            if False:\n"
+        '                msg = "Unexpected masked frame from server"\n'
+        "                raise ValueError(msg)",
+        ("tests.unit.test_slack_inbound",),
+        "Slack WebSocket reader accepts masked server frames",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/slack_socket.py",
+        "            if message_key and message_key in self._seen_ids:\n"
+        "                return False",
+        "            if False:\n"
+        "                return False",
+        ("tests.unit.test_slack_inbound",),
+        "Slack Socket Mode worker dispatches duplicate message+app_mention for the same ts",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/slack_socket.py",
+        "            if event_id and event_id in self._seen_ids:\n"
+        "                return False",
+        "            if False:\n"
+        "                return False",
+        ("tests.unit.test_slack_inbound",),
+        "Slack Socket Mode worker dispatches duplicate event retries",
+    ),
+    Mutant(
+        "src/ai_assistant/agents/slack_chat.py",
+        "        return answer or EMPTY_REPLY",
+        "        return answer",
+        ("tests.unit.test_slack_inbound",),
+        "Slack chat handler returns blank text instead of EMPTY_REPLY",
+    ),
 )
 
 
@@ -3562,12 +5243,18 @@ PINNED_DECISION_FILES: tuple[str, ...] = (
     "src/ai_assistant/adapters/persistence/key_custody.py",
     "src/ai_assistant/adapters/persistence/memory_store.py",
     "src/ai_assistant/adapters/persistence/sqlite_store.py",
+    "src/ai_assistant/adapters/slack.py",
+    "src/ai_assistant/adapters/slack_socket.py",
+    "src/ai_assistant/adapters/telegram.py",
     "src/ai_assistant/adapters/web_search.py",
     "src/ai_assistant/agents/approval_service.py",
     "src/ai_assistant/agents/context.py",
+    "src/ai_assistant/agents/notifications.py",
     "src/ai_assistant/agents/response.py",
     "src/ai_assistant/agents/service.py",
     "src/ai_assistant/agents/short_term_memory.py",
+    "src/ai_assistant/agents/slack_chat.py",
+    "src/ai_assistant/agents/telegram_chat.py",
     "src/ai_assistant/agents/ui_action_service.py",
     "src/ai_assistant/application/memory.py",
     "src/ai_assistant/application/tasks.py",
@@ -3578,6 +5265,9 @@ PINNED_DECISION_FILES: tuple[str, ...] = (
     "src/ai_assistant/bootstrap/server.py",
     "src/ai_assistant/bootstrap/server_manager.py",
     "src/ai_assistant/config/logging.py",
+    "src/ai_assistant/domain/notifications.py",
+    "src/ai_assistant/domain/slack.py",
+    "src/ai_assistant/domain/telegram.py",
     "src/ai_assistant/domain/tools.py",
     "src/ai_assistant/llm/hardware.py",
     "src/ai_assistant/observability/metrics.py",

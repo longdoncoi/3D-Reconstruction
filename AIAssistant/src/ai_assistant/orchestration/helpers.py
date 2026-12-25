@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from .state import SEMANTIC_REFLECTION_TOOLS, Step, has_step_type
@@ -10,6 +10,25 @@ from .state import SEMANTIC_REFLECTION_TOOLS, Step, has_step_type
 # Execution kinds the Planner assigns to each step. They replace hard-coded
 # keyword routing: the LLM decides RAG vs direct answer vs UI tool per step.
 _STEP_KINDS = {"rag_search", "web_search", "direct", "application_action", "model_selected"}
+
+
+def current_user_request(state: Mapping[str, Any]) -> str:
+    """Return the active run's user task, never an older history turn.
+
+    Short-term memory prepends prior ``user``/``assistant`` turns before the
+    current task, while tool/validation/resume steps append synthetic ``user``
+    turns after it. Prefer the explicit ``task`` state channel recorded at
+    graph entry; fall back to the first ``user`` message only when a caller
+    built a bare single-turn state without ``task``.
+    """
+    task = state.get("task")
+    if isinstance(task, str) and task:
+        return task
+    messages = state.get("messages") or []
+    return next(
+        (m.get("content", "") for m in messages if m.get("role") == "user"),
+        "",
+    )
 
 
 def clean_project_research_answer(answer: str) -> str:

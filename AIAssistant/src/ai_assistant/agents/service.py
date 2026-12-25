@@ -25,6 +25,7 @@ from ..application.coordination import TaskCoordinator
 from ..application.memory import MemoryService
 from ..domain.errors import ModelNotLoadedError, NotFoundError, ServiceUnavailableError
 from ..domain.memory import conversation_turns, format_memory_block, merge_history
+from ..domain.notifications import NotificationStatus
 from ..domain.parallel import PARALLEL_MAX_DEFAULT
 from ..domain.steps import Step, has_step_type
 from ..observability.metrics import record_throttle
@@ -39,6 +40,7 @@ from ..ports import (
     AgentToolCatalog,
     LLMRuntime,
     LockLike,
+    NotificationPort,
     PendingActionPort,
     ShortTermMemoryPort,
     ToolGateway,
@@ -60,7 +62,7 @@ from .ui_action_service import UIActionService
 logger = logging.getLogger("ai_assistant.agents.service")
 
 
-def _latest_final_answer(steps: object) -> str:
+def latest_final_answer(steps: object) -> str:
     """The run's last non-empty ``final_answer``, or ``""`` when it has none.
 
     The completed response does not ship the message list (payload size), so
@@ -97,6 +99,7 @@ class AgentService:
                  authorise_delegation_fn: Callable[..., tuple[bool, str | None]] | None = None,
                  short_term_memory: ShortTermMemoryPort | None = None,
                  memory_service: MemoryService | None = None,
+                 notifier: NotificationPort | None = None,
                  parallel_max: int = PARALLEL_MAX_DEFAULT) -> None:
         self.llm_runtime = llm_runtime
         # Durability is injected (ADR 0003): the composition root wires the
@@ -161,6 +164,8 @@ class AgentService:
             # ADR 0044: the same fan-out bound applies to the approve/resume
             # paths, which build their own context from this block.
             "parallel_max": parallel_max,
+            # ADR 0065: the same notification boundary serves every entry point.
+            "notifier": notifier,
         }
         if delegate_fn is not None:
             # The composition root injects a delegate bound to its A2A
@@ -290,6 +295,12 @@ class AgentService:
     ) -> dict[str, Any]:
         """The ``execute`` body, already holding the session's run lock."""
         self.task_coordinator.start(session_id, task=request.task)
+        lifecycle = self._ctx.lifecycle_notifier()
+        lifecycle.status(
+            status=NotificationStatus.STARTED,
+            task_id=session_id,
+            task=task,
+        )
         retry_idx = request.retry_message_index
 
         logger.info("[MODE: AGENT] Task from %s: %s…", client_host,
@@ -350,6 +361,12 @@ class AgentService:
 
         # Transport negotiation (JSON vs SSE) belongs to the HTTP adapter; the
         # service returns a plain result and optionally streams steps via event_sink.
+        lifecycle.status(
+            status=NotificationStatus.RUNNING,
+            task_id=session_id,
+            task=task,
+            duration_seconds=time.monotonic() - req_start,
+        )
         result = self._ctx.run(
             system_prompt=system_prompt,
             task=task_with_attachments,
@@ -374,7 +391,7 @@ class AgentService:
         if short_term is not None:
             turns = list(history_messages)
             turns.append({"role": "user", "content": task_with_attachments})
-            answer = _latest_final_answer(result.get("steps"))
+            answer = latest_final_answer(result.get("steps"))
             if answer:
                 turns.append({"role": "assistant", "content": answer})
             short_term.record(session_id, conversation_turns(turns), owner=owner)
@@ -385,6 +402,11 @@ class AgentService:
         if cancelled is None:
             msg = "Unknown or already finished agent task"
             raise NotFoundError(msg)
+        self._ctx.lifecycle_notifier().status(
+            status=NotificationStatus.CANCELLED,
+            task_id=request.session_id,
+            task=str(cancelled.get("task", "")),
+        )
         return {"status": "cancelled", **cancelled}
 
     def approve(self, request: AgentApproveRequest) -> dict[str, Any]:

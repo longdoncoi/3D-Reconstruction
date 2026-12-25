@@ -6,6 +6,7 @@ from contextlib import AbstractContextManager
 from typing import Any, Protocol
 
 from .domain.memory import MemoryRecord as MemoryRecord
+from .domain.notifications import AgentAlert, AgentNotification
 from .domain.security import Principal
 from .domain.tasks import AgentTask, TaskStatus
 from .domain.tools import ToolRequest, ToolResult, ToolSpec
@@ -127,6 +128,48 @@ class WebSearchPort(Protocol):
 
     def search(self, query: str, *, max_results: int) -> list[dict[str, str]]:
         """Return source-labelled web results for ``query``."""
+        ...
+
+
+class NotificationPort(Protocol):
+    """Outbound delivery boundary for agent notifications and alerts (ADR 0065)."""
+
+    def notify(self, notification: AgentNotification) -> bool:
+        """Deliver one lifecycle notification; return whether it was accepted."""
+        ...
+
+    def alert(self, alert: AgentAlert) -> bool:
+        """Deliver one incident alert; return whether it was accepted."""
+        ...
+
+    def stream(self, task_id: str, delta: str) -> bool:
+        """Deliver one incremental stream delta for an active notification."""
+        ...
+
+
+class TelegramMessageHandler(Protocol):
+    """Inbound Telegram chat boundary (ADR 0066).
+
+    The transport adapter parses and authorizes updates; the composition root
+    injects the application-facing handler, so the adapter never imports the
+    agent layer and the handler never imports the Telegram transport.
+    """
+
+    def handle(self, chat_id: str, text: str) -> str:
+        """Handle one authorized text message and return the reply text."""
+        ...
+
+
+class SlackMessageHandler(Protocol):
+    """Inbound Slack chat boundary (ADR 0068).
+
+    The Socket Mode adapter parses, acknowledges and authorizes events; the
+    composition root injects the application-facing handler, keeping the
+    adapter and agent layers decoupled.
+    """
+
+    def handle(self, channel_id: str, text: str) -> str:
+        """Handle one authorized text message and return the reply text."""
         ...
 
 

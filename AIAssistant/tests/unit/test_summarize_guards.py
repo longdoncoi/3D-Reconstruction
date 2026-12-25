@@ -67,6 +67,27 @@ class CitationTests(unittest.TestCase):
         self.assertIn("```python", citation)
         self.assertIn("def main(): pass", citation)
 
+    def test_citation_uses_current_task_over_older_history_turn(self):
+        messages = [
+            {"role": "user", "content": "trich dan ham cu"},
+            {"role": "assistant", "content": "done"},
+            {"role": "user", "content": "what does this do"},
+        ]
+        steps = [{"type": "tool_result", "tool": "read_file",
+                  "result": {"content": "def main(): pass", "path": "a.py"}}]
+        self.assertIsNone(format_code_citation(messages, steps, task="what does this do"))
+
+    def test_summarize_messages_protects_active_task_over_older_turn(self):
+        messages = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "old question"},
+            {"role": "assistant", "content": "old answer"},
+            {"role": "user", "content": "current question"},
+            *_history(25, size=200),
+        ]
+        result = summarize_messages(messages, protected_task="current question")
+        self.assertEqual(result[1], {"role": "user", "content": "current question"})
+
 
 if __name__ == "__main__":
     unittest.main()

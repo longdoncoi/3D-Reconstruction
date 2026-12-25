@@ -16,6 +16,7 @@ from typing import Any
 
 from ..domain.errors import AuthorizationError, NotFoundError, UnprocessableRequestError
 from ..domain.memory import DEFAULT_MEMORY_OWNER
+from ..domain.notifications import NotificationStatus
 from ..observability.tracing import attach_inbound_traceparent
 from ..orchestration.state import Step
 from ..orchestration.supervisor import audit as audit_agent
@@ -134,6 +135,11 @@ class UIActionService(ContextService):
                 "traceparent": action.get("traceparent"),
             }
             self._save_pending()
+        self._ctx.lifecycle_notifier().status(
+            status=NotificationStatus.WAITING,
+            task_id=action["session_id"],
+            task=action.get("task", ""),
+        )
         return {
             "status": "pending_ui_action", "session_id": action["session_id"],
             "request_id": next_request_id, "prior_step_count": len(action.get("steps", [])),
@@ -172,6 +178,25 @@ class UIActionService(ContextService):
         self._ctx.consolidate_completed(
             result, task=action["task"], session_id=action["session_id"], owner=owner,
         )
+        notifier = self._ctx.lifecycle_notifier()
+        if success:
+            notifier.completed(
+                task_id=action["session_id"],
+                task=action.get("task", ""),
+                duration_seconds=0.0,
+                steps=all_steps,
+            )
+        else:
+            notifier.alert(
+                task_id=action["session_id"],
+                error=RuntimeError(content),
+                error_type="UI_ACTION_FAILED",
+                component="Desktop UI",
+                suggested_action=(
+                    "Kiểm tra ứng dụng đích.",
+                    "Thử lại thao tác giao diện.",
+                ),
+            )
         return result
 
     def _resume_langgraph(
@@ -185,6 +210,12 @@ class UIActionService(ContextService):
         """Resume LangGraph after a desktop UI action acknowledgement."""
         from .prompts import build_agent_system_prompt
 
+        self._ctx.lifecycle_notifier().status(
+            status=NotificationStatus.RUNNING,
+            task_id=action["session_id"],
+            task=action.get("task", ""),
+            progress=50,
+        )
         messages = action["messages"]
         append_tool_result_turn(
             messages, "application_action", action["params"],

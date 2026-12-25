@@ -253,6 +253,103 @@ def web_search_settings(env: Mapping[str, str] | None = None) -> WebSearchSettin
     return WebSearchSettings.from_env(env)
 
 
+@dataclass(frozen=True, slots=True)
+class TelegramSettings:
+    """Deployment-owned configuration for Telegram agent notifications.
+
+    Credentials are read from the environment (loaded from the ignored local
+    ``.env`` by the composition root) and never have hard-coded defaults.
+    """
+
+    enabled: bool
+    bot_token: str
+    chat_id: str
+    timeout_seconds: int
+
+    @property
+    def configured(self) -> bool:
+        """Whether notifications are enabled and both credentials are present."""
+        return bool(self.enabled and self.bot_token and self.chat_id)
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> "TelegramSettings":
+        values = os.environ if env is None else env
+        return cls(
+            enabled=_env_flag("AI_TELEGRAM_ENABLED", True, values),
+            bot_token=values.get("TELEGRAM_BOT_TOKEN", "").strip(),
+            chat_id=values.get("TELEGRAM_CHAT_ID", "").strip(),
+            timeout_seconds=max(
+                1, min(int(values.get("AI_TELEGRAM_TIMEOUT", "10")), 30),
+            ),
+        )
+
+
+def telegram_settings(env: Mapping[str, str] | None = None) -> TelegramSettings:
+    """Read Telegram notification settings through the environment owner."""
+    return TelegramSettings.from_env(env)
+
+
+@dataclass(frozen=True, slots=True)
+class SlackSettings:
+    """Deployment-owned configuration for Slack agent notifications and alerts.
+
+    Credentials are read from the environment (loaded from the ignored local
+    ``.env`` by the composition root) and never have hard-coded defaults.
+    """
+
+    enabled: bool
+    bot_token: str
+    app_token: str
+    signing_secret: str
+    channel_id: str
+    timeout_seconds: int
+    dm_channel_id: str = ""
+
+    @property
+    def channel_ids(self) -> tuple[str, ...]:
+        """Unique configured Slack destination IDs (channel first, then DM)."""
+        ordered: list[str] = []
+        for candidate in (self.channel_id, self.dm_channel_id):
+            if candidate and candidate not in ordered:
+                ordered.append(candidate)
+        return tuple(ordered)
+
+    @property
+    def configured(self) -> bool:
+        """Whether outbound notifications/alerts are enabled and configured."""
+        return bool(self.enabled and self.bot_token and self.channel_ids)
+
+    @property
+    def socket_mode_configured(self) -> bool:
+        """Whether outbound credentials plus a Socket Mode app token are set."""
+        return bool(self.configured and self.app_token)
+
+    @property
+    def signing_configured(self) -> bool:
+        """Whether outbound credentials plus an HTTP signing secret are set."""
+        return bool(self.configured and self.signing_secret)
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> "SlackSettings":
+        values = os.environ if env is None else env
+        return cls(
+            enabled=_env_flag("AI_SLACK_ENABLED", True, values),
+            bot_token=values.get("SLACK_BOT_TOKEN", "").strip(),
+            app_token=values.get("SLACK_APP_TOKEN", "").strip(),
+            signing_secret=values.get("SLACK_SIGNING_SECRET", "").strip(),
+            channel_id=values.get("SLACK_CHANNEL_ID", "").strip(),
+            dm_channel_id=values.get("SLACK_DM_CHANNEL_ID", "").strip(),
+            timeout_seconds=max(
+                1, min(int(values.get("AI_SLACK_TIMEOUT", "10")), 30),
+            ),
+        )
+
+
+def slack_settings(env: Mapping[str, str] | None = None) -> SlackSettings:
+    """Read Slack notification settings through the environment owner."""
+    return SlackSettings.from_env(env)
+
+
 def vision_llm_enabled(env: Mapping[str, str] | None = None) -> bool:
     """Return whether the vision LLM path is active (``AI_ENABLE_VISION_LLM``)."""
     values = os.environ if env is None else env

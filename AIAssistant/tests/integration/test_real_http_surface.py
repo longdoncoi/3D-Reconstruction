@@ -30,7 +30,8 @@ _ROOT = Path(__file__).resolve().parents[2]
 _SRC = _ROOT / "src"
 
 
-def _run(code: str, *, timeout: int = 180) -> subprocess.CompletedProcess[str]:
+def _run(code: str, *, timeout: int = 180,
+         extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     """Run ``code`` in a fresh interpreter with a minimal, deployment-like env.
 
     The suite mutates ``os.environ`` globally, so the subprocess must see the
@@ -47,6 +48,8 @@ def _run(code: str, *, timeout: int = 180) -> subprocess.CompletedProcess[str]:
     env["AI_ENABLE_RAG"] = "0"
     env["AI_AGENT_TOKEN"] = "real-surface-token"
     env["AI_A2A_TOKEN"] = "real-surface-token"
+    if extra_env:
+        env.update(extra_env)
     with tempfile.TemporaryDirectory() as data_root:
         env["APP_DATA_DIR"] = data_root
         return subprocess.run(
@@ -103,6 +106,80 @@ class RealChatSurfaceTests(unittest.TestCase):
         )
         proc = _run(code)
         self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+
+    def test_the_composition_root_wires_the_telegram_notifier_from_env(self) -> None:
+        """ADR 0065/0066: env credentials wire both outbound and inbound sides."""
+        code = (
+            "import ai_assistant.bootstrap.server as s\n"
+            "s.compose()\n"
+            "from ai_assistant.adapters.telegram import TelegramClient, TelegramPollingWorker\n"
+            "notifier = s.agent_service._ctx.notifier\n"
+            "assert isinstance(notifier, TelegramClient), type(notifier)\n"
+            "assert notifier._settings.bot_token == '123:compose-test'\n"
+            "assert notifier._settings.chat_id == '4242'\n"
+            "worker = s.telegram_polling_worker\n"
+            "assert isinstance(worker, TelegramPollingWorker), type(worker)\n"
+            "assert worker._poller._settings.bot_token == '123:compose-test'\n"
+            "assert worker._poller._settings.chat_id == '4242'\n"
+            "assert worker._handler._service is s.agent_service\n"
+            "assert worker._send == notifier.send_message\n"
+        )
+        proc = _run(code, extra_env={
+            "AI_TELEGRAM_ENABLED": "1",
+            "TELEGRAM_BOT_TOKEN": "123:compose-test",
+            "TELEGRAM_CHAT_ID": "4242",
+            "AI_SLACK_ENABLED": "0",
+        })
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+
+    def test_the_composition_root_wires_slack_and_composite_notifiers_from_env(self) -> None:
+        """ADR 0067: Slack alone wires SlackClient; both wire CompositeNotifier."""
+        slack_only_code = (
+            "import ai_assistant.bootstrap.server as s\n"
+            "s.compose()\n"
+            "from ai_assistant.adapters.slack import SlackClient\n"
+            "from ai_assistant.adapters.slack_socket import SlackSocketWorker\n"
+            "notifier = s.agent_service._ctx.notifier\n"
+            "assert isinstance(notifier, SlackClient), type(notifier)\n"
+            "assert notifier._settings.bot_token == 'xoxb-compose-test'\n"
+            "assert notifier._settings.app_token == 'xapp-compose-test'\n"
+            "assert notifier._settings.signing_secret == 'sig-compose-test'\n"
+            "assert notifier._settings.channel_id == 'C0COMPOSE'\n"
+            "assert s.telegram_polling_worker is None\n"
+            "assert isinstance(s.slack_socket_worker, SlackSocketWorker)\n"
+            "assert s.slack_socket_worker._handler._service is s.agent_service\n"
+            "assert s.slack_socket_worker._send == notifier.send_message\n"
+        )
+        proc = _run(slack_only_code, extra_env={
+            "AI_TELEGRAM_ENABLED": "0",
+            "AI_SLACK_ENABLED": "1",
+            "SLACK_BOT_TOKEN": "xoxb-compose-test",
+            "SLACK_APP_TOKEN": "xapp-compose-test",
+            "SLACK_SIGNING_SECRET": "sig-compose-test",
+            "SLACK_CHANNEL_ID": "C0COMPOSE",
+        })
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+
+        both_code = (
+            "import ai_assistant.bootstrap.server as s\n"
+            "s.compose()\n"
+            "from ai_assistant.adapters.slack import SlackClient\n"
+            "from ai_assistant.adapters.telegram import TelegramClient\n"
+            "from ai_assistant.agents.notifications import CompositeNotifier\n"
+            "notifier = s.agent_service._ctx.notifier\n"
+            "assert isinstance(notifier, CompositeNotifier), type(notifier)\n"
+            "assert isinstance(notifier.ports[0], TelegramClient)\n"
+            "assert isinstance(notifier.ports[1], SlackClient)\n"
+        )
+        proc_both = _run(both_code, extra_env={
+            "AI_TELEGRAM_ENABLED": "1",
+            "TELEGRAM_BOT_TOKEN": "123:compose-test",
+            "TELEGRAM_CHAT_ID": "4242",
+            "AI_SLACK_ENABLED": "1",
+            "SLACK_BOT_TOKEN": "xoxb-compose-test",
+            "SLACK_CHANNEL_ID": "C0COMPOSE",
+        })
+        self.assertEqual(proc_both.returncode, 0, msg=proc_both.stdout + proc_both.stderr)
 
     def test_the_composed_app_serves_the_documentation_only_when_asked(self) -> None:
         """ADR 0032: ``/docs`` is an app-level route, so the transport guard

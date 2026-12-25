@@ -49,11 +49,15 @@ max-complexity = 15
 "src/ai_assistant/adapters/http/agent_routes.py" = ["BLE001", "S110"]
 "src/ai_assistant/adapters/http/chat_routes.py" = ["BLE001"]
 "src/ai_assistant/adapters/persistence/checkpointing.py" = ["BLE001"]
+"src/ai_assistant/adapters/slack.py" = ["BLE001", "S310"]
+"src/ai_assistant/adapters/slack_socket.py" = ["BLE001", "S310"]
+"src/ai_assistant/adapters/telegram.py" = ["BLE001", "S310"]
 "src/ai_assistant/adapters/web_search.py" = ["S310"]
 "src/ai_assistant/application/coordination.py" = ["RUF012"]
 "src/ai_assistant/application/memory.py" = ["BLE001"]
 "src/ai_assistant/application/tasks.py" = ["BLE001"]
 "src/ai_assistant/application/tools.py" = ["BLE001"]
+"src/ai_assistant/agents/notifications.py" = ["BLE001"]
 "src/ai_assistant/bootstrap/cli.py" = ["BLE001"]
 "src/ai_assistant/bootstrap/lifecycle.py" = ["BLE001"]
 "src/ai_assistant/bootstrap/server_manager.py" = ["BLE001", "S110", "S310", "S603", "S607"]
@@ -97,8 +101,8 @@ source = ["ai_assistant"]
 exclude_also = [
     "if __name__ == .__main__.:",
 ]
-# Measured, not aspirational (ADR 0015): 100.00% of 12 870 statements and
-# 3 612 branches (2 787 tests) on Python 3.11
+# Measured, not aspirational (ADR 0015): 100.00% of 14 424 statements and
+# 4 052 branches (2 913 tests) on Python 3.11
 # with ``faiss``/``sentence-transformers`` installed. The number is recorded in
 # README.md (section ``## Kiểm thử``) together with the excluded entry
 # points; a stripped-down environment (no optional RAG stack) reports less

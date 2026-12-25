@@ -176,7 +176,11 @@ def trim_history(messages: list[dict[str, Any]], max_tokens: int = TRIM_DEFAULT_
     return trimmed
 
 
-def summarize_messages(messages: list[dict[str, str]]) -> list[dict[str, str]]:
+def summarize_messages(
+    messages: list[dict[str, str]],
+    *,
+    protected_task: str = "",
+) -> list[dict[str, str]]:
     """Keep a bounded, useful context for the next Reasoner turn.
 
     The compactor preserves the original task and the latest observations
@@ -196,7 +200,18 @@ def summarize_messages(messages: list[dict[str, str]]) -> list[dict[str, str]]:
         return {**message, "content": content[:max(0, limit - len(marker))] + marker}
 
     first_system_index = next((i for i, m in enumerate(messages) if m.get("role") == "system"), None)
-    first_user_index = next((i for i, m in enumerate(messages) if m.get("role") == "user"), None)
+    task_user_index = (
+        next(
+            (i for i in range(len(messages) - 1, -1, -1)
+             if messages[i].get("role") == "user" and messages[i].get("content") == protected_task),
+            None,
+        )
+        if protected_task else None
+    )
+    first_user_index = (
+        task_user_index if task_user_index is not None
+        else next((i for i, m in enumerate(messages) if m.get("role") == "user"), None)
+    )
     recent_count = OBSERVATION_KEEP_LAST * 2
     recent_indices = list(range(max(0, len(messages) - recent_count), len(messages)))
     protected = set(recent_indices)

@@ -270,6 +270,27 @@ class AfterReflectRouterTests(unittest.TestCase):
         self.assertTrue(outcome["done"])
         self.assertEqual(outcome["steps"][-1]["content"], "unsafe")
 
+    def test_multi_turn_reflection_uses_current_task_not_previous_turn(self):
+        captured: list[list[dict]] = []
+
+        def _complete(messages, _temperature):
+            captured.append(messages)
+            return '{"passed": true, "decision": "continue", "reason": "ok"}'
+
+        state = _state(
+            task="Giá Vàng hôm nay?",
+            steps=_steps(tool="web_search", result={"results": []}),
+            messages=[
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "Tỉ giá USD/VND hôm nay?"},
+                {"role": "assistant", "content": "25.892,5"},
+                {"role": "user", "content": "Giá Vàng hôm nay?"},
+            ],
+        )
+        reflect_node(state, ReflectContext(reflect_complete=_complete, reflect_result=None))
+        self.assertIn("Giá Vàng hôm nay?", captured[0][1]["content"])
+        self.assertNotIn("Tỉ giá USD/VND hôm nay?", captured[0][1]["content"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -480,6 +480,36 @@ class PriorPlanThreadingTests(unittest.TestCase):
         invoked = self._run()
         self.assertIsNone(invoked["prior_plan"])
 
+    def test_explicit_and_inferred_task_follow_the_active_turn(self):
+        fake = _FakeCompiledGraph()
+        graph = _graph()
+        graph._graph = fake
+        history = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "Tỉ giá USD/VND hôm nay?"},
+            {"role": "assistant", "content": "25.892,5"},
+            {"role": "user", "content": "Giá Vàng hôm nay?"},
+        ]
+        graph.run(history, session_id="s-fresh", temperature=0.2)
+        self.assertEqual(fake.invoked_state["task"], "Giá Vàng hôm nay?")
+
+        graph.run(
+            [*history, {"role": "user", "content": "tool result"}],
+            session_id="s-explicit",
+            temperature=0.2,
+            resume_with_reflection=True,
+            task="Giá Vàng hôm nay?",
+        )
+        self.assertEqual(fake.invoked_state["task"], "Giá Vàng hôm nay?")
+
+        graph.run(
+            [*history, {"role": "user", "content": "tool result"}],
+            session_id="s-resume",
+            temperature=0.2,
+            resume_with_reflection=True,
+        )
+        self.assertEqual(fake.invoked_state["task"], "Tỉ giá USD/VND hôm nay?")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,7 @@ from ai_assistant.orchestration.specialists.code import coding_workflow_guidance
 from ai_assistant.tools.action_manifest import normalize_text, rank_actions_for_step
 
 from ..helpers import (
+    current_user_request,
     has_rag_evidence_for_step,
     has_rag_evidence_without_plan,
     has_web_error_for_step,
@@ -81,7 +82,12 @@ class _Selection:
 # ── Stage helpers (ADR 0014) ─────────────────────────────────────────────────
 
 
-def _compact_base_messages(messages: list[dict[str, str]], tool_call_count: int) -> list[dict[str, str]]:
+def _compact_base_messages(
+    messages: list[dict[str, str]],
+    tool_call_count: int,
+    *,
+    protected_task: str = "",
+) -> list[dict[str, str]]:
     """Stage 1 — summarise the base history before adding any prompt overhead."""
     base_chars = sum(len(m.get("content", "")) for m in messages)
     if not (tool_call_count >= OBSERVATION_SUMMARY_THRESHOLD
@@ -90,7 +96,7 @@ def _compact_base_messages(messages: list[dict[str, str]], tool_call_count: int)
     logger.info("[NODE: reason] Context compacted before REASONER_PROMPT: chars=%d tool_calls=%d",
                 base_chars, tool_call_count)
     logger.debug(f"[AGENT TRACE] ── Reason: tóm tắt messages base (tool_call_count={tool_call_count}).")
-    return summarize_messages(messages)
+    return summarize_messages(messages, protected_task=protected_task)
 
 
 def _with_reasoner_prompt(messages: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -108,11 +114,7 @@ def _coding_workflow_message(state: AgentState, steps: list[Step]) -> tuple[Any,
     """
     if not state.get("enforce_coding_workflow"):
         return None, None
-    user_task = next(
-        (message.get("content", "") for message in state.get("messages", [])
-         if message.get("role") == "user"),
-        "",
-    )
+    user_task = current_user_request(state)
     coding_status = coding_workflow_status(user_task, steps)
     if not coding_status.missing:
         return coding_status, None
@@ -158,8 +160,7 @@ def _completed_ui_actions(steps: list[Step]) -> int:
 
 
 def _user_request(state: AgentState) -> str:
-    return next((m.get("content", "") for m in state.get("messages", [])
-                 if m.get("role") == "user"), "")
+    return current_user_request(state)
 
 
 def _selection_context(state: AgentState, steps: list[Step],
@@ -328,14 +329,18 @@ def _directive_message(current_plan_step: str | None, step_contract: dict[str, A
     return {"role": "system", "content": directive}
 
 
-def _compact_before_call(messages: list[dict[str, str]]) -> list[dict[str, str]]:
+def _compact_before_call(
+    messages: list[dict[str, str]],
+    *,
+    protected_task: str = "",
+) -> list[dict[str, str]]:
     """Stage 5 — the final hard-limit guard right before calling the LLM."""
     pre_call_chars = sum(len(m.get("content", "")) for m in messages)
     if pre_call_chars <= _AGENT_HARD_LIMIT:
         return messages
     logger.info("[NODE: reason] Pre-call safety compact: chars=%d -> compacted", pre_call_chars)
     logger.debug(f"[AGENT TRACE] ── Reason: pre-call safety compact ({pre_call_chars} chars > {_AGENT_HARD_LIMIT})")
-    return summarize_messages(messages)
+    return summarize_messages(messages, protected_task=protected_task)
 
 
 def _forced_envelope(step_contract: dict[str, Any], current_plan_step: str | None,
@@ -380,7 +385,10 @@ def prepare_reasoning(
     done_count: int,
 ) -> PreparedReasoning:
     """Assemble the system context, execution contract and directives."""
-    messages = _with_reasoner_prompt(_compact_base_messages(list(state["messages"]), tool_call_count))
+    active_task = current_user_request(state)
+    messages = _with_reasoner_prompt(_compact_base_messages(
+        list(state["messages"]), tool_call_count, protected_task=active_task,
+    ))
 
     coding_status, coding_message = _coding_workflow_message(state, steps)
     if coding_message is not None:
@@ -412,7 +420,7 @@ def prepare_reasoning(
         messages = [*messages, directive]
 
     return PreparedReasoning(
-        messages=_compact_before_call(messages),
+        messages=_compact_before_call(messages, protected_task=active_task),
         forced_envelope=_forced_envelope(step_contract, selection.current_plan_step, steps, done_count),
         step_contract=step_contract,
         current_plan_step=selection.current_plan_step,

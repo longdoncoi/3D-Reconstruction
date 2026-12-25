@@ -27,7 +27,7 @@ from ai_assistant.domain.tools import describe_tool_result
 from ai_assistant.observability import span
 from ai_assistant.tools.action_manifest import normalize_text, rank_actions_for_step
 
-from ..helpers import plan_step_execution_contract, valid_parallel_group
+from ..helpers import current_user_request, plan_step_execution_contract, valid_parallel_group
 from ..state import (
     COMPLETION_TOOLS,
     LOW_RISK_TOOLS,
@@ -123,7 +123,10 @@ def _rag_synthesis_state(state: AgentState, steps: list[Step],
         " nói rõ dữ liệu chưa có thay vì bịa đặt."
     )
 
-    messages = summarize_messages(list(state["messages"]))
+    messages = summarize_messages(
+        list(state["messages"]),
+        protected_task=current_user_request(state),
+    )
     is_web = last_step.get("tool") == "web_search"
     if batch_evidence:
         messages.append({

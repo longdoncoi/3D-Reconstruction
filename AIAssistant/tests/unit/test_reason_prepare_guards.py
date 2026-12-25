@@ -135,5 +135,28 @@ class PreCallCompactTests(unittest.TestCase):
         self.assertTrue(all(m["role"] for m in compacted))
 
 
+class MultiTurnCurrentTaskTests(unittest.TestCase):
+    def test_forced_web_search_targets_current_task_not_previous_turn(self):
+        state = _state(
+            task="Giá Vàng hôm nay?",
+            messages=[
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "Tỉ giá USD/VND hôm nay?"},
+                {"role": "assistant", "content": "25.892,5"},
+                {"role": "user", "content": "Giá Vàng hôm nay?"},
+            ],
+        )
+        prepared = prepare_reasoning(
+            state, steps=[], plan=None,
+            iteration=1, tool_call_count=0, done_count=0,
+        )
+        self.assertEqual(prepared.step_contract["mode"], "web_search")
+        self.assertEqual(prepared.forced_envelope, {
+            "kind": "tool",
+            "tool": "web_search",
+            "params": {"query": "Giá Vàng hôm nay?"},
+        })
+
+
 if __name__ == "__main__":
     unittest.main()

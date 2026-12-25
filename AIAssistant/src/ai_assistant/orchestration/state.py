@@ -16,6 +16,7 @@ from ai_assistant.domain.steps import has_step_type as has_step_type
 
 
 class AgentState(TypedDict):
+    task:            str                    # current run's user task (distinct from history)
     messages:        list[dict[str, str]]   # conversation history
     steps:           list[Step]             # steps list (for UI)
     iteration:       int                    # loop iteration count

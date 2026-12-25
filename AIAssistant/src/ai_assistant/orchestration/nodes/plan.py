@@ -12,7 +12,7 @@ from ai_assistant.config.logging import get_agent_logger
 from ai_assistant.llm.inference import strip_think_tags
 from ai_assistant.tools.action_manifest import normalize_text, rank_actions_for_step
 
-from ..helpers import normalise_plan_payload, plan_step_execution_contract
+from ..helpers import current_user_request, normalise_plan_payload, plan_step_execution_contract
 from ..prompts import PLANNER_PROMPT
 from ..state import AgentState, Completion, has_step_type
 
@@ -93,19 +93,14 @@ def plan_node(state: AgentState, plan_complete: Completion) -> dict[str, Any]:
     """Sinh ke hoach cac buoc. Skip neu cau ngan (likely UI action)."""
     logger.info("[NODE: plan] Bắt đầu sinh kế hoạch.")
     logger.debug(f"[NODE: plan] State hiện tại (iteration: {state.get('iteration')}): messages={len(state.get('messages', []))} steps={len(state.get('steps', []))}")
-    messages = state["messages"]
 
     reused = _reuse_prior_plan(state)
     if reused is not None:
         return reused
 
-    # Tìm tin nhắn thực sự của người dùng (tin nhắn 'user' đầu tiên)
-    # để tránh nhầm lẫn với các tool result được đóng giả thành 'user' ở cuối.
-    user_msg = ""
-    for m in messages:
-        if m.get("role") == "user":
-            user_msg = m.get("content", "")
-            break
+    # Dùng tác vụ hiện tại (state["task"]) để tránh nhầm với lịch sử hội thoại
+    # ở đầu messages hoặc các tool result giả 'user' được nối vào cuối.
+    user_msg = current_user_request(state)
 
     if _is_conversational_turn(user_msg):
         logger.info("[NODE: plan] Fast-path: phát hiện hội thoại ngắn ('%s'), bỏ qua lập kế hoạch.", user_msg)

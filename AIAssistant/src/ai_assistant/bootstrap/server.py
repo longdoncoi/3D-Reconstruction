@@ -285,6 +285,12 @@ mcp_server: McpToolServer
 app: FastAPI
 transport_policy: TransportPolicy
 agent_stream_workers: AgentStreamWorkerTracker
+#: The inbound Telegram long-poll worker (ADR 0066); ``None`` when Telegram is
+#: disabled or unconfigured. The lifespan starts it and drains it on shutdown.
+telegram_polling_worker: Any
+#: The inbound Slack Socket Mode worker (ADR 0068); ``None`` when Slack
+#: Socket Mode is disabled or unconfigured.
+slack_socket_worker: Any
 #: The sealed long-term memory store (ADR 0043); compose assigns ``None``
 #: when memory is disabled, and the lifespan closes it on shutdown.
 memory_store: Any
@@ -313,6 +319,8 @@ class _CompositionAttempt:
     checkpoint: Any = None
     memory_store: Any = None
     stream_workers: Any = None
+    polling_worker: Any = None
+    slack_worker: Any = None
 
 # The names compose() creates. Module __getattr__ composes on the first access
 # of any of them, so ``server.app`` behaves exactly like an eager import while
@@ -323,7 +331,7 @@ _COMPOSED_NAMES = frozenset({
     "EMBED_MODEL_NAME", "USE_VISION_LLM", "runtime_modules",
     "_tool_registry", "platform", "agent_service", "mcp_server",
     "app", "transport_policy", "memory_store", "checkpointer_handle",
-    "agent_stream_workers",
+    "agent_stream_workers", "telegram_polling_worker", "slack_socket_worker",
 })
 
 
@@ -445,6 +453,18 @@ def _rollback_failed_composition(
     """Release this attempt's resources and restore the last complete graph."""
     current = globals()
 
+    polling_worker = (
+        attempt.polling_worker if attempt is not None else current.get("telegram_polling_worker")
+    )
+    if polling_worker is not previous.get("telegram_polling_worker"):
+        _close_rollback_resource(polling_worker)
+
+    slack_worker = (
+        attempt.slack_worker if attempt is not None else current.get("slack_socket_worker")
+    )
+    if slack_worker is not previous.get("slack_socket_worker"):
+        _close_rollback_resource(slack_worker)
+
     stream_workers = attempt.stream_workers if attempt is not None else current.get("agent_stream_workers")
     if stream_workers is not previous.get("agent_stream_workers"):
         _close_rollback_resource(stream_workers)
@@ -478,6 +498,73 @@ def _create_web_search_client(settings: Any) -> Any | None:
     from ai_assistant.adapters.web_search import HtmlWebSearchClient
 
     return HtmlWebSearchClient(settings)
+
+
+def _create_telegram_notifier(settings: Any) -> Any | None:
+    """Construct the Telegram notifier only when it is enabled and configured."""
+    if not settings.configured:
+        return None
+    from ai_assistant.adapters.telegram import TelegramClient
+
+    return TelegramClient(settings)
+
+
+def _create_slack_notifier(settings: Any) -> Any | None:
+    """Construct the Slack notifier only when it is enabled and configured."""
+    if not settings.configured:
+        return None
+    from ai_assistant.adapters.slack import SlackClient
+
+    return SlackClient(settings)
+
+
+def _combine_notifiers(*notifiers: Any | None) -> Any | None:
+    """Return the single active notifier, or fan out across multiple transports."""
+    active = [notifier for notifier in notifiers if notifier is not None]
+    if not active:
+        return None
+    if len(active) == 1:
+        return active[0]
+    from ai_assistant.agents.notifications import CompositeNotifier
+
+    return CompositeNotifier(active)
+
+
+def _create_telegram_polling_worker(
+    settings: Any, client: Any, agent_service: Any,
+) -> Any | None:
+    """Construct the inbound Telegram worker only when both sides are wired.
+
+    The worker shares the configured :class:`TelegramClient` for replies and
+    routes accepted messages through the same :class:`AgentService` as every
+    other entry point, on a stable per-chat session id (ADR 0066).
+    """
+    if not settings.configured or client is None:
+        return None
+    from ai_assistant.adapters.telegram import TelegramPollingWorker, TelegramUpdatePoller
+    from ai_assistant.agents.telegram_chat import TelegramChatHandler
+
+    return TelegramPollingWorker(
+        TelegramUpdatePoller(settings),
+        client.send_message,
+        TelegramChatHandler(agent_service),
+    )
+
+
+def _create_slack_socket_worker(
+    settings: Any, client: Any, agent_service: Any,
+) -> Any | None:
+    """Construct the inbound Slack Socket Mode worker when both sides are wired."""
+    if not settings.socket_mode_configured or client is None:
+        return None
+    from ai_assistant.adapters.slack_socket import SlackSocketWorker
+    from ai_assistant.agents.slack_chat import SlackChatHandler
+
+    return SlackSocketWorker(
+        settings,
+        client.send_message,
+        SlackChatHandler(agent_service),
+    )
 
 
 def _compose_once(attempt: _CompositionAttempt) -> dict[str, Any]:
@@ -525,7 +612,11 @@ def _compose_once(attempt: _CompositionAttempt) -> dict[str, Any]:
         )
         from ai_assistant.llm.defaults import CHARS_PER_TOKEN, LLM_N_CTX
         from ai_assistant.llm.prompts import DefaultPromptBuilder
-        from ai_assistant.settings import web_search_settings
+        from ai_assistant.settings import (
+            slack_settings,
+            telegram_settings,
+            web_search_settings,
+        )
         from ai_assistant.tools import action_manifest
         from ai_assistant.tools.factory import create_tool_registry, platform_executors
 
@@ -584,6 +675,11 @@ def _compose_once(attempt: _CompositionAttempt) -> dict[str, Any]:
 
         ws_settings = web_search_settings()
         web_search_client = _create_web_search_client(ws_settings)
+        telegram_settings_value = telegram_settings()
+        telegram_notifier = _create_telegram_notifier(telegram_settings_value)
+        slack_settings_value = slack_settings()
+        slack_notifier = _create_slack_notifier(slack_settings_value)
+        agent_notifier = _combine_notifiers(telegram_notifier, slack_notifier)
         runtime_modules = RuntimeModules(
             llm=LlmModule(
                 registry=_registry,
@@ -710,7 +806,16 @@ def _compose_once(attempt: _CompositionAttempt) -> dict[str, Any]:
             parallel_max=runtime_settings.parallel_max,
             delegate_fn=delegate_fn,
             authorise_delegation_fn=authorise_fn,
+            notifier=agent_notifier,
         )
+        telegram_polling_worker = _create_telegram_polling_worker(
+            telegram_settings_value, telegram_notifier, agent_service,
+        )
+        attempt.polling_worker = telegram_polling_worker
+        slack_socket_worker = _create_slack_socket_worker(
+            slack_settings_value, slack_notifier, agent_service,
+        )
+        attempt.slack_worker = slack_socket_worker
         # The MCP adapter owns one server instance bound to the shared gateway;
         # ``mcp_server`` is what the admin routes import (the old
         # ``legacy.mcp_server`` re-export shim was deleted with legacy).

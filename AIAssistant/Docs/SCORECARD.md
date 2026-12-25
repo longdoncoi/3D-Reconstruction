@@ -1,7 +1,7 @@
 # AIAssistant Scorecard
 
 > Measured signals, each produced by a command in this repository — nothing
-> here is an estimate. **Last measured: 2026-11-18**, Windows, Python 3.11,
+> here is an estimate. **Last measured: 2026-12-26**, Windows, Python 3.11,
 > dependencies per `requirements-test.lock` (hash-pinned: `faiss-cpu`, `rank-bm25`, `mcp`).
 > A stripped environment measures less: the optional-dependency branches flip
 > with it (ADR 0014).
@@ -12,16 +12,16 @@
 
 ## Quality gates
 
-| Gate | Command | Measured 2026-11-18 |
+| Gate | Command | Measured 2026-12-26 |
 |------|---------|---------------------|
 | Lint | `python -m ruff check .` | 0 issues |
-| Types | `python -m mypy src/ai_assistant` | 0 issues, 155 files, `strict = true` (3 SDK-boundary modules relax 2 flags, ADR 0022) |
+| Types | `python -m mypy src/ai_assistant` | 0 issues, 164 files, `strict = true` (3 SDK-boundary modules relax 2 flags, ADR 0022) |
 | Layer contracts | `PYTHONPATH=src lint-imports --no-logo` | 10/10 contracts kept; no peer layer imports bootstrap and `internal` imports no `ai_assistant` layer |
 | Byte-compile | `python -m compileall -q evals src` | clean |
-| Tests | `PYTHONPATH=src python -m tests.run_suite` | **2 787 tests**, 0 failures, 8 skipped; executable `ResourceWarning`/unraisable leak gate (ADR 0056/0058/0060/0061/0062/0063/0064) |
-| Coverage | `PYTHONPATH=src python -m coverage run -m tests.run_suite && python -m coverage report` | **100.00%** — 12 870 statements, 3 612 branches, 0 missed, 0 partial (ADR 0058/0059/0060/0061/0062/0063/0064 full baseline) |
-| Mutation | `PYTHONPATH=src python scripts/mutation_check.py --jobs 4` | **363/363** killed, 0 survived, 0 stale; isolated workers with green owning-suite preflight (ADR 0056/0058/0059/0060/0061/0062/0063/0064; CI uses 2 workers) |
-| Mutation floor | `scripts/mutation_check.py` | `MIN_MUTANTS = 363` — deleting a mutant now fails the gate (ADR 0032/0052/0053/0054/0055/0056/0057/0058/0059/0060/0061/0062/0063/0064); `PINNED_DECISION_FILES` adds a per-file floor |
+| Tests | `PYTHONPATH=src python -m tests.run_suite` | **2 913 tests**, 0 failures, 10 skipped; executable `ResourceWarning`/unraisable leak gate (ADR 0056/0058/0060/0061/0062/0063/0064/0065/0066/0067/0068) |
+| Coverage | `PYTHONPATH=src python -m coverage run -m tests.run_suite && python -m coverage report` | **100.00%** — 14 424 statements, 4 052 branches, 0 missed, 0 partial (ADR 0058/0059/0060/0061/0062/0063/0064/0065/0066/0067/0068 full baseline) |
+| Mutation | `PYTHONPATH=src python scripts/mutation_check.py --jobs 4` | **526/526** killed, 0 survived, 0 stale; isolated workers with green owning-suite preflight (ADR 0056/0058/0059/0060/0061/0062/0063/0064/0065/0066/0067/0068; CI uses 2 workers) |
+| Mutation floor | `scripts/mutation_check.py` | `MIN_MUTANTS = 526` — deleting a mutant now fails the gate (ADR 0032/0052/0053/0054/0055/0056/0057/0058/0059/0060/0061/0062/0063/0064/0065/0066/0067/0068); `PINNED_DECISION_FILES` adds a per-file floor |
 | Policy evals | `python evals/run_tool_eval.py`, `python evals/run_agentic_eval.py` | exit 0; tool: 16/16 (adversarial included); agentic: 136 cases / 27 scenarios, 0 failed, **0 skipped** (ADR 0025/0052) |
 | RAG framework eval | `python evals/run_rag_framework_eval.py` | **4/4 pass**; RAGAS 0.4.3 mean context precision **0.9375**, recall **1.0**; DeepEval 4.3.3 mean retrieval-F1 **0.9643**; offline/non-LLM (`requirements-eval.lock` / CI env) |
 | Pinned model-in-loop | `python evals/run_model_in_loop_eval.py --model-path … --min-model-coverage 0.9 --min-accuracy 0.9 --min-slice-accuracy 0.75 --min-freshness-accuracy 0.9` | Verified pinned 3B (SHA-256 `9c9f56…3f94`), measured 2026-11-12: planner **32/32 (100%)**, model coverage **100%**, all 8 language × kind slices **4/4**, p95 **3.109 s**; production freshness **16/16 (100%)**, coverage **100%**, p95 **0.203 s**. |
@@ -32,6 +32,115 @@
 | Lock sync | `PYTHONPATH=src python -m unittest tests.unit.test_lockfile_sync` | 9 case OK; mọi direct requirement của `requirements.txt`, `requirements-test.txt` **và `requirements-docker.txt`** được lock tương ứng thỏa mãn; checker tự bị test bằng ca drift giả (range vượt lock / thiếu pin) nên không thể là no-op |
 | Container lock | `pip install --require-hashes --dry-run -r requirements-docker.lock` | exit 0; CPU-only (`faiss-cpu`, **không** `faiss-gpu`/CUDA) — ADR 0032 |
 | Cross-language contract | `PYTHONPATH=src python -m unittest tests.unit.test_at_rest_cipher_contract` | 6 case OK: hằng số format đọc từ `src/core/AtRestCipher.cpp` và vector đọc từ `tests/TestAtRestCipher.cpp` phải khớp bên Python — ADR 0032 |
+
+## Slack two-way chat via Socket Mode (2026-12-26, ADR 0068)
+
+Inbound Slack chat reuses the existing outbound `SlackClient` and adds a
+stdlib-only TLS RFC 6455 Socket Mode client (`adapters/slack_socket.py`), pure
+envelope parsing and chunking (`domain/slack.py`), and `agents/slack_chat.py::
+SlackChatHandler` routing allowed human messages from `SLACK_CHANNEL_ID` through
+`AgentService.execute` under the stable `slack:{channel_id}` session id. Every
+`envelope_id` is acknowledged immediately, bot/subtype/self/duplicate events are
+dropped, replies reuse safe splitting, and lifecycle startup/shutdown manages
+`slack_socket_worker` alongside `telegram_polling_worker` with bounded close.
+
+Nine new decision mutants pin the Slack channel/DM allowlist, single-channel
+routing for Slack-originated runs (broadcasting non-Slack runs to both), TLS URL
+and unmasked-server-frame guards, `event_id` and `(channel_id, ts)`
+deduplication (preventing duplicate `message` + `app_mention` runs) and
+`EMPTY_REPLY` fallback, raising `MIN_MUTANTS` from 517 to **526**.
+`domain/slack.py`, `adapters/slack_socket.py` and `agents/slack_chat.py` join
+`PINNED_DECISION_FILES`.
+
+Inbound dispatch runs on a dedicated serial daemon thread (`slack-dispatch`)
+so the Socket Mode reader keeps answering WebSocket pings and ACKing envelopes
+immediately instead of stalling during long Agent executions.
+`SLACK_CHANNEL_ID` and optional `SLACK_DM_CHANNEL_ID` route Slack-originated
+`notify`/`stream`/`alert`/replies strictly to the originating ID, while
+non-Slack tasks broadcast to both destinations with independent per-channel
+`ts` tracking.
+
+## Slack notifications and lifecycle alerts (2026-12-26, ADR 0067)
+
+The same domain notification/alert contracts and Vietnamese message templates
+now also deliver to Slack through `adapters/slack.py::SlackClient` using
+standard-library `urllib` only (redirects disabled, bounded timeouts, 64 KiB
+response cap, strict `ok is True` verification, `mrkdwn: false` with control
+character escaping, single-message in-place updates via `chat.update`, 3 s
+stream throttling, HTTP 429 `Retry-After` shared cooldown, constant-time
+webhook signature verification and redaction of `bot_token`, `app_token` and
+`signing_secret`). `agents/notifications.py::CompositeNotifier` fans out
+`notify`, `alert` and `stream` across every configured transport without
+short-circuiting and contains per-port exceptions; the composition root wraps
+multiple transports automatically while keeping a single configured client
+unwrapped.
+
+Twelve new decision mutants pin the Slack adapter, `CompositeNotifier` fan-out
+and single-notifier composition rule, raising `MIN_MUTANTS` from 505 to **517**.
+`src/ai_assistant/adapters/slack.py` joins `PINNED_DECISION_FILES`.
+
+## Telegram notifications and lifecycle alerts (2026-12-25, ADR 0065)
+
+Agent runs now emit typed lifecycle notifications (`STARTED`, `RUNNING`,
+`WAITING`, `COMPLETED`, `PAUSED`, `CANCELLED`) and classified alerts through a
+domain-only value/formatter layer and a `NotificationPort`. The Telegram
+adapter uses the Bot API with bounded timeouts, no redirect following, a
+bounded response body, strict `ok` verification and token redaction in every
+failure log. Delivery is best-effort: a notification or alert failure is
+contained and never fails the agent run.
+
+`TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are read only from the environment
+and stored in the git-ignored `.env`; tracked files carry placeholders only.
+The composition root injects the notifier only when `AI_TELEGRAM_ENABLED` and
+both credentials are configured. Lifecycle emission is wired into execution,
+parking/cancellation, approvals, graph failures and desktop UI actions.
+Thirty-five decision mutants pin the formatter, classifier, delivery boundary,
+settings gate and lifecycle wiring, raising the floor from 363 to
+**398/398 killed**. The new decision files join `PINNED_DECISION_FILES`.
+
+The single-message follow-up keeps one notification message per run edited in
+place across the 0%, 25%, 50%, 75% and 100% milestones. Every edit re-renders
+all fields that change in real time (status, progress, elapsed duration,
+timestamp, output, summary and bounded streaming text); token deltas are
+forwarded into both notifications and alerts, throttled to one edit per second,
+and the latest 1 200 characters of stream text are retained even without an
+HTTP event sink. Terminal updates and alerts release the tracked message.
+Thirty-five further decision mutants pin the in-place edit state machine, stale
+tracker protection, field refresh, stream accumulation/containment and progress
+milestones, raising the floor from 447 to **482/482 killed**.
+
+The Telegram 429 follow-up honours Telegram's rate-limit response instead of
+only logging it: `TelegramClient` reads `parameters.retry_after` from the 429
+JSON body (falling back to the `Retry-After` header, a bounded default and a
+30-second cap), records a shared monotonic cooldown for every outbound request,
+and retries a rate-limited notification/reply once after sleeping the server's
+delay. Stream edits never block on the cooldown: they return immediately while
+coalescing deltas into the tracked preview, then flush the accumulated text on
+the next allowed edit. A second 429 or any non-429 HTTP error is contained and
+logged with the token redacted. Twenty-three decision mutants pin retry_after
+parsing, cooldown/deferral and the bounded retry, raising the floor from 482 to
+**505/505 killed**.
+
+## Telegram two-way chat (2026-12-25, ADR 0066)
+
+The same environment-only credentials now also power an inbound chat flow:
+a background worker long-polls `getUpdates` with a bounded request timeout,
+no redirects and a capped response body, advances the update offset for every
+well-formed update, accepts only non-empty text messages from the configured
+numeric chat id, and redacts the bot token from failure logs. Accepted messages
+run through the same `AgentService` on a stable bounded `telegram:{chat_id}`
+session under `DEFAULT_MEMORY_OWNER`; replies come from the latest
+`final_answer`, are split at 4096 characters while preserving every character,
+and are sent back through `TelegramClient.send_message`. Poll/handler/reply
+failures are contained with exception-type-only logs, and a failed handler
+sends a fixed Vietnamese error reply. The composition root injects the worker,
+tracks it in transactional rollback, and the lifespan starts it before serving
+and drains it before shared stores close.
+
+Forty-nine decision mutants pin reply chunking, `getUpdates` offset/chat/filter
+and response boundaries, token redaction, worker lifecycle/containment, the
+chat handler, composition rollback and lifespan ordering, raising the floor
+from 398 to **447/447 killed**.
 
 ## Verified RAG, bounded re-planning and selective token streaming (2026-11-17, ADR 0064)
 

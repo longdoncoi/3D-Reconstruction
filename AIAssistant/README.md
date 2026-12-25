@@ -239,7 +239,7 @@ AIAssistant/
 │  ├─ unit/                           # Hành vi từng module (concurrency, approval, streaming…)
 │  ├─ integration/                    # Composition root, orchestration, A2A e2e, guard ranh giới AST
 │  └─ contract/                       # Hợp đồng Qt ↔ server và multi-agent
-├─ Docs/adr/                          # 64 Architecture Decision Record (0001–0064)
+├─ Docs/adr/                          # 68 Architecture Decision Record (0001–0068)
 ├─ Docs/archive/                      # Tài liệu đã hạ cấp (giữ để tham chiếu)
 ├─ Docs/RUNBOOK.md                    # SLO, cảnh báo, quy trình production (ADR 0024)
 ├─ Dockerfile                         # Image non-root (không kèm trọng số; mount Models/ + data)
@@ -585,6 +585,40 @@ Biến runtime đặt trong `AIAssistant/.env` (git-ignored); bắt đầu từ
 [`.env.example`](.env.example), file mô tả chính sách sandbox, backend checkpoint,
 observability/OTLP, chính sách bảo mật hybrid và các token transport.
 
+Thông báo lifecycle và cảnh báo sự cố của agent có thể gửi qua Telegram Bot API
+khi bật `AI_TELEGRAM_ENABLED=1` và điền `TELEGRAM_BOT_TOKEN` cùng
+`TELEGRAM_CHAT_ID` trong `AIAssistant/.env`; timeout tùy chọn là
+`AI_TELEGRAM_TIMEOUT` (1–30 giây, mặc định 10). Mỗi run chỉ mở một tin nhắn
+notification: các mốc tiến độ 0% → 25% → 50% → 75% → 100% và token streaming
+được sửa tại chỗ bằng `editMessageText` (tối đa 1 lần/giây, giữ 1 200 ký tự
+cuối), đồng thời làm mới các field đổi theo thời gian thực (Status, Progress,
+Duration, timestamp, Output, Summary, Streaming); alert gửi tin riêng kèm phần
+streaming và giải phóng tracking của run. Cùng cấu hình đó bật luồng chat
+hai chiều: một worker nền long-poll `getUpdates`, chỉ nhận tin nhắn văn bản từ
+đúng chat id đã cấu hình, chạy qua `AgentService` với phiên ổn định
+`telegram:{chat_id}`, rồi gửi câu trả lời qua `sendMessage` (tự chia đoạn tối đa
+4096 ký tự, giữ nguyên mọi ký tự). Phản hồi 429 của Telegram được tôn trọng:
+`retry_after` lấy từ body/header (chặn trên 30 giây), cooldown dùng chung cho
+mọi request, notification/reply thử lại một lần sau khi chờ, còn stream edit
+không chặn mà gom delta để gửi ở lượt kế tiếp. Token không bao giờ vào file
+được Git theo dõi; lỗi polling/xử lý/gửi trả lời được cô lập và không làm hỏng
+server (ADR 0065/0066).
+
+Thông báo lifecycle và cảnh báo sự cố cũng hỗ trợ Slack Web API (ADR 0067)
+khi bật `AI_SLACK_ENABLED=1` và điền `SLACK_BOT_TOKEN`, `SLACK_CHANNEL_ID`
+(và/hoặc `SLACK_DM_CHANNEL_ID`, cùng `SLACK_APP_TOKEN`, `SLACK_SIGNING_SECRET`
+tuỳ chọn cho Socket Mode / xác minh webhook) trong `AIAssistant/.env`; timeout
+tuỳ chọn là `AI_SLACK_TIMEOUT` (1–30 giây, mặc định 10). Khi bật
+`SLACK_APP_TOKEN`, worker nền `slack-inbound` mở kết nối Socket Mode (TLS
+WebSocket chỉ dùng stdlib) để nhận tin nhắn từ các ID đã cấu hình
+(`SLACK_CHANNEL_ID` / `SLACK_DM_CHANNEL_ID`), bỏ qua bot/subtype/trùng lặp
+theo cả `event_id` lẫn `(channel_id, ts)`, chạy qua `AgentService` trên thread
+`slack-dispatch` với phiên ổn định `slack:{channel_id}` và trả lời đúng về
+kênh/DM gửi prompt (ADR 0068). Tác vụ không xuất phát từ Slack vẫn gửi
+notify/stream/alert tới tất cả channel/DM đã cấu hình. Khi cấu hình đồng thời
+Telegram và Slack, `CompositeNotifier` gửi fan-out tới cả hai kênh và cô lập lỗi
+từng kênh.
+
 Hồ sơ triển khai là TOML nhiều lớp: `config/base.toml` → `config/<profile>.toml`
 → `plugins.toml` → `agents.toml`, trong đó `<profile>` là `AI_ASSISTANT_PROFILE`
 (mặc định `desktop`). `config/models.toml` là model registry do
@@ -689,11 +723,11 @@ python evals/run_rag_framework_eval.py
 Các cổng là **cấu hình**, không phải cờ dòng lệnh: `pyproject.toml` sở hữu breadth
 lint (`E/W/F/I/BLE/S/RUF/C90/N/TRY`, complexity ≤ 15), thiết lập mypy strict và
 sàn coverage theo branch (`fail_under = 100`), nên lần chạy cục bộ và CI đo cùng
-một thứ. Theo lần đo ngày 2026-11-17 (các con số đo được được ghi lại trong
+một thứ. Theo lần đo ngày 2026-12-26 (các con số đo được được ghi lại trong
 `Docs/SCORECARD.md` — **đã theo git** từ ADR 0032): **100.00%** statement *và*
-branch toàn package (12 870 statement / 3 612 branch, 2 787 test);
-inventory mutation hiện có **363/363** killed, 0 survived, 0 stale trong sandbox
-biệt lập của ADR 0056/0058/0059/0060/0061/0062/0063.
+branch toàn package (14 424 statement / 4 052 branch, 2 913 test);
+inventory mutation hiện có **526/526** killed, 0 survived, 0 stale trong sandbox
+biệt lập của ADR 0056/0058/0059/0060/0061/0062/0063/0064/0065/0066/0067/0068.
 Số mutant tối thiểu cũng là một cổng
 (`MIN_MUTANTS`): xoá một mutant là một quyết định, và cổng biến nó thành
 quyết định *nhìn thấy được*. Từ 2026-10-28, cổng còn có sàn **theo từng file**
@@ -868,7 +902,7 @@ accuracy tổng 0.9, accuracy từng slice 0.75 và freshness 0.9. Lần đo
 | `README.md` (file này) | Điểm vào duy nhất: layout, kiến trúc, API, cài đặt, kiểm thử |
 | `Docs/SCORECARD.md` | Các metric đo được (coverage, mutation, lint, type, eval) — **đã theo git** từ ADR 0032 |
 | [`Docs/RUNBOOK.md`](Docs/RUNBOOK.md) | Vận hành production: SLO, cảnh báo, quota, checkpoint, luân chuyển pin model |
-| [`Docs/adr/`](Docs/adr/) | 64 Architecture Decision Record (0001–0064) |
+| [`Docs/adr/`](Docs/adr/) | 68 Architecture Decision Record (0001–0068) |
 | [`Docs/archive/`](Docs/archive/) | Tài liệu đã hạ cấp, giữ lại để tham chiếu lịch sử |
 
 > `Docs/` chỉ chứa `adr/`, `archive/`, `RUNBOOK.md` và `SCORECARD.md`. Các bản
@@ -940,7 +974,11 @@ Các quyết định trọng yếu, theo thứ tự:
 [0061](Docs/adr/0061-windows-dpapi-storage-key-custody.md) custody khóa local Windows bằng DPAPI, migration plaintext nguyên tử và fail-closed,
 [0062](Docs/adr/0062-verified-write-handles-and-ambient-container-sandbox.md) commit write/create qua handle đã xác minh và sandbox compose dùng chính container hiện tại làm OS boundary.
 [0063](Docs/adr/0063-transactional-bootstrap-secure-egress-and-release-artifact-gates.md) bootstrap giao dịch có rollback, A2A HTTPS mặc định, image đủ contract và CI audit dependency/container,
-[0064](Docs/adr/0064-verified-rag-bounded-replanning-and-selective-token-streaming.md) RAG có provenance/answerability, workflow replan có budget và token streaming chỉ cho prose hiển thị.
+[0064](Docs/adr/0064-verified-rag-bounded-replanning-and-selective-token-streaming.md) RAG có provenance/answerability, workflow replan có budget và token streaming chỉ cho prose hiển thị,
+[0065](Docs/adr/0065-telegram-notifications-and-lifecycle-alerts.md) thông báo lifecycle và cảnh báo sự cố qua Telegram Bot API, best-effort, không lộ token,
+[0066](Docs/adr/0066-telegram-two-way-chat.md) chat Telegram hai chiều: long-poll `getUpdates` có allowlist chat, chạy qua Agent và trả lời chia đoạn an toàn,
+[0067](Docs/adr/0067-slack-notifications-and-alerts.md) thông báo lifecycle và cảnh báo sự cố qua Slack Web API, thoát ký tự điều khiển, fan-out đa kênh với `CompositeNotifier`,
+[0068](Docs/adr/0068-slack-two-way-chat.md) chat Slack hai chiều qua Socket Mode (TLS WebSocket chỉ dùng stdlib), allowlist kênh, khử trùng lặp và trả lời chia đoạn an toàn.
 
 Cài đặt trong lúc phát triển: `pip install -e AIAssistant`. Cấu hình triển khai
 nằm trong `config/*.toml`; các ADR ràng buộc nằm trong `Docs/adr/`.

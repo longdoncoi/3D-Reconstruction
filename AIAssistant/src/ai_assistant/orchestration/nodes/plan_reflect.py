@@ -11,6 +11,7 @@ from typing import Any
 from ai_assistant.config.logging import get_agent_logger
 from ai_assistant.llm.inference import strip_think_tags
 
+from ..helpers import current_user_request
 from ..prompts import PLAN_CRITIC_PROMPT
 from ..state import AgentState, Completion
 
@@ -20,8 +21,7 @@ logger = get_agent_logger("reasoning")
 def plan_reflect_node(state: AgentState, plan_reflect_complete: Completion | None) -> dict[str, Any]:
     """Review a newly generated plan before entering the tool loop."""
     plan = state.get("plan") or []
-    user_msg = next((m.get("content", "") for m in state.get("messages", [])
-                     if m.get("role") == "user"), "")
+    user_msg = current_user_request(state)
     logger.info("[NODE: plan_reflect] Đánh giá kế hoạch lần %d | plan=%s",
                 state.get("plan_attempts", 0), plan)
     if not plan:

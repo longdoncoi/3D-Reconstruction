@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from ai_assistant.agents.models import AgentExecuteRequest
+from ai_assistant.agents.notifications import LifecycleNotifier
 from ai_assistant.agents.service import AgentService
 from ai_assistant.agents.short_term_memory import BoundedShortTermMemory
 from ai_assistant.domain.memory import DEFAULT_MEMORY_OWNER
@@ -149,7 +150,9 @@ class FacadeWiringTests(unittest.TestCase):
             return {**payload, "steps": list(steps) if isinstance(steps, list) else steps}
 
         service = AgentService(short_term_memory=buffer)
-        service._ctx = SimpleNamespace(run=_run)  # type: ignore[assignment]
+        service._ctx = SimpleNamespace(  # type: ignore[assignment]
+            run=_run, lifecycle_notifier=lambda: LifecycleNotifier(None),
+        )
         return service, captured
 
     def _execute(self, service: AgentService, history: list[dict],

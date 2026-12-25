@@ -12,7 +12,7 @@ from typing import Any
 from ai_assistant.config.logging import get_agent_logger
 from ai_assistant.tools.action_manifest import canonical_action, step_matches_action
 
-from ..helpers import completed_plan_steps
+from ..helpers import completed_plan_steps, current_user_request
 from ..prompts import CRITIC_PROMPT
 from ..state import AgentState, Completion, ReflectResult, Step, has_step_type
 
@@ -52,7 +52,7 @@ def reflect_node(state: AgentState, ctx: ReflectContext) -> dict[str, Any]:
     if len(tool_result) > 2000:
         tool_result = tool_result[:2000] + "... [truncated]"
 
-    user_msg = next((m["content"] for m in state.get("messages", []) if m.get("role") == "user"), "")
+    user_msg = current_user_request(state)
     plan = state.get("plan")
     plan_text = f"Kế hoạch hiện tại: {plan}\n" if plan else ""
 

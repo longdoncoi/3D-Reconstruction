@@ -41,11 +41,19 @@ from ..orchestration.state import Step
 from ..orchestration.supervisor import audit as audit_agent
 from ..orchestration.supervisor import authorise as authorise_delegation
 from ..orchestration.supervisor import delegate, reflect_result, verify_result
-from ..ports import AgentToolCatalog, LLMRuntime, LockLike, PendingActionPort, ToolGateway
+from ..ports import (
+    AgentToolCatalog,
+    LLMRuntime,
+    LockLike,
+    NotificationPort,
+    PendingActionPort,
+    ToolGateway,
+)
 from ..tools.tool_contract import validate_tool_call
 from .catalog import default_agent_catalog
 from .deps import RunDeps
 from .ids import generate_action_id
+from .notifications import LifecycleNotifier, model_description
 from .pending_store import MemoryPendingStore
 from .runner import run_langgraph_agent
 
@@ -172,6 +180,8 @@ class AgentRunContext:
     #: approval resume, desktop-ack resume, non-graph fallback — remembers a
     #: completed run exactly once.
     memory_service: MemoryService | None = None
+    #: Outbound notification boundary (ADR 0065); ``None`` keeps runs local.
+    notifier: NotificationPort | None = None
     a2a_router: Any = None
     # The graph engine class is injected so the context stays framework-free at
     # import time; the composition root (or a service default) supplies it.
@@ -203,6 +213,14 @@ class AgentRunContext:
     def save_pending(self) -> None:
         """Persist the pending-action store (wired as the runner's save hook)."""
         self.pending_actions.save()
+
+    def lifecycle_notifier(self) -> LifecycleNotifier:
+        """Build the one-run notifier over this context's injected port."""
+        if self.notifier is None:
+            return LifecycleNotifier(None)
+        return LifecycleNotifier(
+            self.notifier, model=model_description(self.llm_runtime),
+        )
 
     def require_llm(self) -> None:
         """Raise :class:`ModelNotLoadedError` when no backend is loaded."""
@@ -310,6 +328,7 @@ class AgentRunContext:
             chars_per_token=CHARS_PER_TOKEN,
             parallel_max=self.parallel_max,
             save_pending_fn=self.save_pending,
+            lifecycle_notifier=self.lifecycle_notifier(),
         )
         result = run_langgraph_agent(
             deps=deps,
@@ -367,6 +386,7 @@ class ContextService:
         memory_service: MemoryService | None = None,
         delegate_fn: Callable[..., Any] | None = None,
         authorise_delegation_fn: Callable[..., tuple[bool, str | None]] | None = None,
+        notifier: NotificationPort | None = None,
         parallel_max: int = PARALLEL_MAX_DEFAULT,
     ) -> None:
         supervisor_policy: dict[str, Any] = {}
@@ -381,6 +401,7 @@ class ContextService:
             checkpointer=checkpointer,
             task_coordinator=TaskCoordinator() if task_coordinator is None else task_coordinator,
             memory_service=memory_service,
+            notifier=notifier,
             delegate_fn=delegate if delegate_fn is None else delegate_fn,
             parallel_max=parallel_max,
             **supervisor_policy,

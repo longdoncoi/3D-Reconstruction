@@ -404,6 +404,8 @@ class LazyCompositionTests(unittest.TestCase):
             handle.close.side_effect = close
             return handle
 
+        polling = resource("polling")
+        slack = resource("slack")
         stream = resource("stream")
         tasks = resource("tasks", fails=True)
         tools = resource("tools")
@@ -420,6 +422,8 @@ class LazyCompositionTests(unittest.TestCase):
         foreign_handler.close = MagicMock()
 
         def fail_after_allocating_resources(attempt) -> None:
+            attempt.polling_worker = polling
+            attempt.slack_worker = slack
             attempt.stream_workers = stream
             attempt.platform = failed_platform
             attempt.checkpoint = checkpoint
@@ -441,7 +445,9 @@ class LazyCompositionTests(unittest.TestCase):
             server_module._COMPOSED = original_composed
             server_module._COMPOSING = original_composing
 
-        self.assertEqual(calls, ["stream", "tasks", "tools", "checkpoint", "memory"])
+        self.assertEqual(
+            calls, ["polling", "slack", "stream", "tasks", "tools", "checkpoint", "memory"],
+        )
         self.assertNotIn(owned_handler, root_logger.handlers)
         self.assertNotIn(foreign_handler, root_logger.handlers)
         self.assertIn(previous_handler, root_logger.handlers)
@@ -464,6 +470,32 @@ class LazyCompositionTests(unittest.TestCase):
         server_module._rollback_failed_composition(state_without_description)
         self.assertNotIn("active_model_desc", vars(server_module))
         server_module.active_model_desc = saved_description
+
+    def test_failed_composition_rolls_back_the_telegram_polling_worker(self) -> None:
+        code = (
+            "from unittest.mock import MagicMock, patch\n"
+            "import ai_assistant.bootstrap.server as s\n"
+            "worker = MagicMock()\n"
+            "with patch('ai_assistant.bootstrap.server._create_telegram_polling_worker',"
+            " return_value=worker), patch("
+            "'ai_assistant.bootstrap.app_factory.create_app',"
+            " side_effect=RuntimeError('app boom')):\n"
+            "    try:\n"
+            "        s.compose()\n"
+            "    except RuntimeError:\n"
+            "        pass\n"
+            "    else:\n"
+            "        raise AssertionError('compose must fail')\n"
+            "worker.close.assert_called_once_with()\n"
+            "assert 'telegram_polling_worker' not in vars(s)\n"
+        )
+        proc = _run_composed(
+            code,
+            AI_TELEGRAM_ENABLED="1",
+            TELEGRAM_BOT_TOKEN="123:compose-test",
+            TELEGRAM_CHAT_ID="4242",
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
 
     def test_compose_serializes_callers_and_rejects_same_thread_reentry(self) -> None:
         from ai_assistant.bootstrap import server as server_module

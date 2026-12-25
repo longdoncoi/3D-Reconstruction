@@ -17,6 +17,7 @@ from typing import Any
 from ..domain.approvals import approval_fingerprint, issue_grant_pair
 from ..domain.errors import AuthorizationError, NotFoundError
 from ..domain.memory import DEFAULT_MEMORY_OWNER
+from ..domain.notifications import NotificationStatus
 from ..observability import record_approval, record_tool
 from ..observability.tracing import attach_inbound_traceparent
 from ..orchestration.state import Step
@@ -55,6 +56,11 @@ class ApprovalService(ContextService):
 
         if self._ctx.task_coordinator.is_cancelled(action.get("session_id", "")):
             self._ctx.task_coordinator.finish(action.get("session_id", ""), success=False)
+            self._ctx.lifecycle_notifier().status(
+                status=NotificationStatus.CANCELLED,
+                task_id=action.get("session_id", ""),
+                task=action.get("task", ""),
+            )
             return {"status": "cancelled", "action_id": action_id,
                     "steps": [*action.get("steps", []), {
                         "type": "cancelled", "content": "Task cancelled before approval."}]}
@@ -75,11 +81,22 @@ class ApprovalService(ContextService):
             return self._rejected(action)
 
         record_approval("approved")
+        self._ctx.lifecycle_notifier().status(
+            status=NotificationStatus.RUNNING,
+            task_id=action.get("session_id", ""),
+            task=action.get("task", ""),
+            progress=50,
+        )
         return self._approved(action)
 
     # ── Private helpers ─────────────────────────────────────────────────────
 
     def _rejected(self, action: dict[str, Any]) -> dict[str, Any]:
+        self._ctx.lifecycle_notifier().status(
+            status=NotificationStatus.CANCELLED,
+            task_id=action.get("session_id", ""),
+            task=action.get("task", ""),
+        )
         return {
             "status": "rejected",
             "action_id": action.get("action_id", ""),
@@ -187,6 +204,12 @@ class ApprovalService(ContextService):
         }
         self._ctx.consolidate_completed(
             result, task=action["task"], session_id=action["session_id"], owner=owner,
+        )
+        self._ctx.lifecycle_notifier().completed(
+            task_id=action.get("session_id", ""),
+            task=action.get("task", ""),
+            duration_seconds=max(0.0, time.monotonic() - tool_started),
+            steps=steps,
         )
         return result
 

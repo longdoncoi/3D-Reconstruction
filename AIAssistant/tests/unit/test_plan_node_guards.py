@@ -221,6 +221,47 @@ class PlannerCallTests(unittest.TestCase):
         self.assertIsNone(plan_node(state, planner)["plan"])
         planner.assert_called_once()
 
+    def test_multi_turn_state_plans_for_current_task_not_previous_turn(self):
+        captured: list[list[dict[str, str]]] = []
+
+        def planner(messages, _temp):
+            captured.append(messages)
+            return json.dumps({"requires_plan": False, "step_kinds": ["web_search"]})
+
+        state = _state(
+            task="Giá Vàng hôm nay?",
+            messages=[
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "Tỉ giá USD/VND hôm nay?"},
+                {"role": "assistant", "content": "25.892,5"},
+                {"role": "user", "content": "Giá Vàng hôm nay?"},
+            ],
+        )
+        plan_node(state, planner)
+        self.assertIn("Giá Vàng hôm nay?", captured[0][1]["content"])
+        self.assertNotIn("Tỉ giá USD/VND hôm nay?", captured[0][1]["content"])
+
+    def test_plan_reflect_reviews_current_task_not_previous_turn(self):
+        captured: list[list[dict[str, str]]] = []
+
+        def critic(messages, _temp):
+            captured.append(messages)
+            return json.dumps({"passed": True, "decision": "continue", "reason": "ok"})
+
+        state = _state(
+            task="Giá Vàng hôm nay?",
+            plan=["Tra cứu giá vàng hôm nay"],
+            messages=[
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "Tỉ giá USD/VND hôm nay?"},
+                {"role": "assistant", "content": "25.892,5"},
+                {"role": "user", "content": "Giá Vàng hôm nay?"},
+            ],
+        )
+        plan_reflect_node(state, critic)
+        self.assertIn("Giá Vàng hôm nay?", captured[0][1]["content"])
+        self.assertNotIn("Tỉ giá USD/VND hôm nay?", captured[0][1]["content"])
+
 
 class PlanReflectTests(unittest.TestCase):
     def _run(self, plan, raw: str | None, **over):

@@ -50,12 +50,15 @@ def _streaming_response(
     from .completion import streaming_text_completion
 
     def emit_delta(delta: str) -> None:
-        if event_sink is not None and delta:
+        if not delta:
+            return
+        if event_sink is not None:
             event_sink({
                 "_stream_event": "delta",
                 "message_id": session_id,
                 "content": delta,
             })
+        deps.lifecycle_notifier.stream_delta(task_id=session_id, delta=delta)
 
     llm_runtime = cast(LLMRuntime, deps.llm_runtime)
     with deps.span_fn(

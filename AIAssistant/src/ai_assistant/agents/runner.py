@@ -22,6 +22,7 @@ from typing import Any, cast
 
 from ai_assistant.domain.errors import ServiceUnavailableError
 from ai_assistant.domain.governance import redact_value
+from ai_assistant.domain.notifications import NotificationStatus
 from ai_assistant.orchestration.state import Step, has_step_type
 
 from .deps import RunDeps
@@ -42,6 +43,7 @@ def _run_graph(
     *,
     deps: RunDeps,
     session_id: str,
+    task: str,
     messages: list[dict[str, Any]],
     temperature: float,
     initial_steps: list[Step] | None,
@@ -63,6 +65,7 @@ def _run_graph(
     try:
         return cast(dict[str, Any], graph.run(
             messages, session_id, temperature, initial_steps, initial_iteration,
+            task=task,
             resume_with_reflection=resume_with_reflection,
             required_ui_actions=[],
             enforce_plan_completion=True,
@@ -82,6 +85,14 @@ def _run_graph(
         # finding 6).  ``finish`` still resolves cancellation first, so a run
         # aborted by cancel reports ``cancelled``, not ``failed``.
         deps.task_coordinator.finish(session_id, success=False, error=str(error))
+        if deps.task_coordinator.is_cancelled(session_id):
+            deps.lifecycle_notifier.status(
+                status=NotificationStatus.CANCELLED,
+                task_id=session_id,
+                task=task,
+            )
+        else:
+            deps.lifecycle_notifier.alert(task_id=session_id, error=error)
         raise
 
 
@@ -153,8 +164,16 @@ def run_langgraph_agent(
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": task},
     ]
+    deps.lifecycle_notifier.status(
+        status=NotificationStatus.RUNNING,
+        task_id=session_id,
+        task=task,
+        duration_seconds=max(0.0, time.monotonic() - request_started),
+        progress=50,
+    )
     state = _run_graph(
-        graph, deps=deps, session_id=session_id, messages=messages, temperature=temperature,
+        graph, deps=deps, session_id=session_id, task=task, messages=messages,
+        temperature=temperature,
         initial_steps=initial_steps, prior_plan=prior_plan, initial_iteration=initial_iteration,
         resume_with_reflection=resume_with_reflection, approval_granted=approval_granted,
         approval_scope=approval_scope, granted_fingerprint=granted_fingerprint,
@@ -174,12 +193,33 @@ def run_langgraph_agent(
         prior_step_count=prior_step_count, action_id_fn=action_id_fn,
         owner=owner, save_pending_fn=deps.save_pending_fn,
     )
+    elapsed_seconds = max(0.0, time.monotonic() - request_started)
     if parked is not None:
+        outcome = (
+            NotificationStatus.CANCELLED
+            if pending_status == "cancelled"
+            else NotificationStatus.WAITING
+        )
+        deps.lifecycle_notifier.status(
+            status=outcome, task_id=session_id, task=task,
+            duration_seconds=elapsed_seconds,
+        )
         return parked
-    return _completed_response(
+    result = _completed_response(
         pending_status=pending_status, session_id=session_id, state=state,
         steps=state["steps"], prior_step_count=prior_step_count, request_started=request_started,
     )
+    if pending_status == "completed":
+        deps.lifecycle_notifier.completed(
+            task_id=session_id, task=task, duration_seconds=elapsed_seconds,
+            steps=result["steps"],
+        )
+    else:
+        deps.lifecycle_notifier.status(
+            status=NotificationStatus.CANCELLED,
+            task_id=session_id, task=task, duration_seconds=elapsed_seconds,
+        )
+    return result
 
 
 __all__ = ["run_langgraph_agent"]

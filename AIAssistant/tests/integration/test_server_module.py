@@ -221,6 +221,16 @@ class LifespanTests(unittest.TestCase):
         stream_workers = self._stream_workers_patch.start()
         stream_workers.close.return_value = True
         self.addCleanup(self._stream_workers_patch.stop)
+        self._telegram_worker_patch = patch.object(server, "telegram_polling_worker", MagicMock())
+        telegram_worker = self._telegram_worker_patch.start()
+        telegram_worker.start.return_value = True
+        telegram_worker.close.return_value = True
+        self.addCleanup(self._telegram_worker_patch.stop)
+        self._slack_worker_patch = patch.object(server, "slack_socket_worker", MagicMock())
+        slack_worker = self._slack_worker_patch.start()
+        slack_worker.start.return_value = True
+        slack_worker.close.return_value = True
+        self.addCleanup(self._slack_worker_patch.stop)
 
     def _run_lifespan(self, platform: object, mcp_server: object,
                       app: object | None = None) -> str:
@@ -233,6 +243,94 @@ class LifespanTests(unittest.TestCase):
         with patch.object(server, "platform", platform), \
                 patch.object(server, "mcp_server", mcp_server):
             return asyncio.run(drive())
+
+    def test_lifespan_starts_and_drains_the_telegram_polling_worker(self) -> None:
+        with patch("builtins.print"), \
+                patch("ai_assistant.adapters.persistence.checkpointing.cleanup_old_checkpoints"):
+            result = self._run_lifespan(
+                SimpleNamespace(settings=SimpleNamespace(enable_mcp=False), tasks=MagicMock()),
+                MagicMock(available=False),
+            )
+        self.assertEqual(result, "yielded")
+        worker = server.telegram_polling_worker
+        worker.start.assert_called_once_with()
+        worker.close.assert_called_once_with()
+
+    def test_lifespan_tolerates_a_polling_worker_that_is_absent(self) -> None:
+        handle = MagicMock()
+        store = MagicMock()
+        with patch.object(server, "telegram_polling_worker", None), \
+                patch.object(server, "slack_socket_worker", None), \
+                patch.object(server, "checkpointer_handle", handle), \
+                patch.object(server, "memory_store", store), \
+                patch("builtins.print"), \
+                patch("ai_assistant.adapters.persistence.checkpointing.cleanup_old_checkpoints"):
+            result = self._run_lifespan(
+                SimpleNamespace(settings=SimpleNamespace(enable_mcp=False), tasks=MagicMock()),
+                MagicMock(available=False),
+            )
+        self.assertEqual(result, "yielded")
+        handle.close.assert_called_once_with()
+        store.close.assert_called_once_with()
+        warnings = [call for call in self.mock_logger.warning.call_args_list
+                    if "Telegram" in str(call) or "did not drain" in str(call)]
+        self.assertEqual(warnings, [])
+
+    def test_lifespan_contains_polling_worker_start_failures(self) -> None:
+        for error in (None, RuntimeError("start boom")):
+            with self.subTest(error=error):
+                worker = MagicMock()
+                if error is None:
+                    worker.start.return_value = False
+                else:
+                    worker.start.side_effect = error
+                with patch.object(server, "telegram_polling_worker", worker), \
+                        patch("builtins.print"), \
+                        patch("ai_assistant.adapters.persistence.checkpointing.cleanup_old_checkpoints"):
+                    result = self._run_lifespan(
+                        SimpleNamespace(settings=SimpleNamespace(enable_mcp=False), tasks=MagicMock()),
+                        MagicMock(available=False),
+                    )
+                self.assertEqual(result, "yielded")
+                self.mock_logger.warning.assert_any_call(
+                    "Telegram inbound polling did not start",
+                )
+                if error is not None:
+                    self.mock_logger.warning.assert_any_call(
+                        "Starting the Telegram polling worker failed: start boom",
+                    )
+
+    def test_lifespan_keeps_stores_open_when_the_polling_worker_does_not_drain(self) -> None:
+        for error in (None, RuntimeError("poll close boom")):
+            with self.subTest(error=error):
+                worker = MagicMock()
+                worker.start.return_value = True
+                if error is None:
+                    worker.close.return_value = False
+                else:
+                    worker.close.side_effect = error
+                handle = MagicMock()
+                store = MagicMock()
+                with patch.object(server, "telegram_polling_worker", worker), \
+                        patch.object(server, "checkpointer_handle", handle), \
+                        patch.object(server, "memory_store", store), \
+                        patch("builtins.print"), \
+                        patch("ai_assistant.adapters.persistence.checkpointing.cleanup_old_checkpoints"):
+                    result = self._run_lifespan(
+                        SimpleNamespace(settings=SimpleNamespace(enable_mcp=False), tasks=MagicMock()),
+                        MagicMock(available=False),
+                    )
+                self.assertEqual(result, "yielded")
+                worker.close.assert_called_once_with()
+                handle.close.assert_not_called()
+                store.close.assert_not_called()
+                self.mock_logger.warning.assert_any_call(
+                    "Runtime workers did not drain before shutdown; shared stores remain open",
+                )
+                if error is not None:
+                    self.mock_logger.warning.assert_any_call(
+                        "Closing the Telegram polling worker failed: poll close boom",
+                    )
 
     def test_lifespan_without_a_registry_skips_discovery(self) -> None:
         app = SimpleNamespace(state=SimpleNamespace(a2a_registry=None))

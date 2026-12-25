@@ -27,8 +27,47 @@ def _close_worker_owner(close: Any, label: str, logger: Any) -> bool:
         return False
 
 
+def _start_runtime_workers(server: Any, logger: Any) -> bool:
+    """Start inbound chat workers when the composition root built them."""
+    started = True
+    for attr, label in (
+        ("telegram_polling_worker", "the Telegram polling worker"),
+        ("slack_socket_worker", "the Slack Socket Mode worker"),
+    ):
+        worker = vars(server).get(attr)
+        if worker is None:
+            continue
+        try:
+            if worker.start() is False:
+                started = False
+        except Exception as error:
+            logger.warning(f"Starting {label} failed: {error}")
+            started = False
+    return started
+
+
 def _drain_runtime_workers(server: Any, platform: Any, logger: Any) -> bool:
     """Close admissions and drain every owner before shared dependencies."""
+    polling_worker = vars(server).get("telegram_polling_worker")
+    polling_drained = (
+        True
+        if polling_worker is None
+        else _close_worker_owner(
+            polling_worker.close,
+            "the Telegram polling worker",
+            logger,
+        )
+    )
+    slack_worker = vars(server).get("slack_socket_worker")
+    slack_drained = (
+        True
+        if slack_worker is None
+        else _close_worker_owner(
+            slack_worker.close,
+            "the Slack Socket Mode worker",
+            logger,
+        )
+    )
     streams_drained = _close_worker_owner(
         server.agent_stream_workers.close,
         "the agent SSE worker tracker",
@@ -41,7 +80,9 @@ def _drain_runtime_workers(server: Any, platform: Any, logger: Any) -> bool:
         if tool_service is None
         else _close_worker_owner(tool_service.close, "the tool execution service", logger)
     )
-    return streams_drained and tasks_drained and tools_drained
+    return (
+        polling_drained and slack_drained and streams_drained and tasks_drained and tools_drained
+    )
 
 
 def _close_shared_stores(server: Any, logger: Any) -> None:
@@ -109,6 +150,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 )
     except Exception as e:
         logger.warning(f"Task retention pruning failed: {e}")
+
+    if not _start_runtime_workers(server, logger):
+        logger.warning("Telegram inbound polling did not start")
 
     total = time.monotonic() - server._SERVER_START_TIME
     logger.info("Server ready in %.1fs — http://%s:%d", total,

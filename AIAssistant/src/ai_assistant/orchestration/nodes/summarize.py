@@ -12,9 +12,14 @@ from ai_assistant.domain.memory import summarize_messages as summarize_messages
 from ..state import Step, has_step_type
 
 
-def format_code_citation(messages: list[dict[str, str]], steps: list[Step]) -> str | None:
+def format_code_citation(
+    messages: list[dict[str, str]],
+    steps: list[Step],
+    *,
+    task: str = "",
+) -> str | None:
     """Return a complete, syntax-highlighted citation for symbol requests."""
-    user_msg = next((m.get("content", "") for m in messages if m.get("role") == "user"), "")
+    user_msg = task or next((m.get("content", "") for m in messages if m.get("role") == "user"), "")
     normalized = user_msg.casefold()
     # A request that merely names a function may ask for analysis, review or a
     # fix.  Only an explicit citation request may replace the model's final
