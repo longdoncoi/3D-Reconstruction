@@ -169,6 +169,35 @@ class RunLanggraphAgentTests(unittest.TestCase):
         self.assertEqual(result["iterations"], 2)
         self.assertEqual(result["steps"], [{"type": "final_answer", "content": "done"}])
 
+    def test_completed_response_scrubs_pii_and_credentials_in_answers(self):
+        _FakeGraph.state = {
+            "steps": [
+                {"type": "tool", "content": "internal"},
+                {
+                    "type": "step_answer",
+                    "content": "token sk-test1234567890abcdef1234",
+                },
+                {
+                    "type": "final_answer",
+                    "content": "api_key=sk-test1234567890abcdef1234 alice@corp.local 10.20.30.40",
+                },
+            ],
+            "iteration": 1,
+            "pending_tool": None,
+            "cancelled": False,
+            "messages": [],
+        }
+        result, _ = self._run()
+        self.assertEqual(result["steps"][0]["content"], "internal")
+        self.assertNotIn("sk-test1234567890abcdef1234", result["steps"][1]["content"])
+        final_text = result["steps"][2]["content"]
+        self.assertNotIn("sk-test1234567890abcdef1234", final_text)
+        self.assertNotIn("alice@corp.local", final_text)
+        self.assertNotIn("10.20.30.40", final_text)
+        self.assertIn("[REDACTED_SECRET]", final_text)
+        self.assertIn("[REDACTED_EMAIL]", final_text)
+        self.assertIn("[REDACTED_IP]", final_text)
+
     def test_session_uses_one_trace_payload_for_both_backends(self):
         calls = []
 

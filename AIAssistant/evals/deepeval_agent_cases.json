@@ -1,0 +1,152 @@
+{
+  "cases": [
+    {
+      "name": "vi_rag_search_auth_tokens",
+      "lang": "vi",
+      "input": "Vì sao máy chủ AIAssistant vẫn bắt buộc bearer token trên loopback?",
+      "actual_output": "Theo ADR 0048, loopback chỉ xác định đường mạng chứ không xác thực danh tính người gọi. Mọi route đặc quyền (admin, agent, chat, A2A, MCP) đều yêu cầu bearer token riêng do tiến trình Qt sinh ra.",
+      "expected_output": "Giải thích rằng loopback không xác thực người gọi và mọi route đặc quyền đều bắt buộc bearer token theo ADR 0048.",
+      "context": [
+        "Theo ADR 0048, loopback chỉ xác định đường mạng chứ không xác thực danh tính người gọi. Mọi route đặc quyền (admin, agent, chat, A2A, MCP) đều bắt buộc bearer token riêng do tiến trình Qt sinh ra cho mỗi tiến trình con Python."
+      ],
+      "tools_called": [
+        {"name": "rag_search", "input_parameters": {"query": "loopback bearer token ADR 0048"}}
+      ],
+      "expected_tools": [
+        {"name": "rag_search", "input_parameters": {"query": "loopback bearer token ADR 0048"}}
+      ],
+      "expected_specialist": "research"
+    },
+    {
+      "name": "en_read_file_constants",
+      "lang": "en",
+      "input": "Read src/include/AIConstants.h to verify the model filenames.",
+      "actual_output": "Read src/include/AIConstants.h and confirmed the exported ONNX model filenames match Models/manifest.json.",
+      "expected_output": "Invoke read_file on src/include/AIConstants.h and report the verified model filenames.",
+      "context": [
+        "Exported Models/*.onnx files are Git LFS artifacts and Models/manifest.json records their provenance; keep the file names in sync with src/include/AIConstants.h."
+      ],
+      "tools_called": [
+        {"name": "read_file", "input_parameters": {"path": "src/include/AIConstants.h"}}
+      ],
+      "expected_tools": [
+        {"name": "read_file", "input_parameters": {"path": "src/include/AIConstants.h"}}
+      ],
+      "expected_specialist": "research"
+    },
+    {
+      "name": "vi_application_action_open_mail",
+      "lang": "vi",
+      "input": "Mở hộp thư đến trong ứng dụng desktop.",
+      "actual_output": "Đã gửi yêu cầu hành động desktop mail.open tới ứng dụng Qt và hoàn tất thao tác mở hộp thư đến.",
+      "expected_output": "Gọi application_action với action mail.open (đã chuẩn hóa từ alias mail.inbox).",
+      "context": [
+        "Tool application_action là kênh canonical duy nhất gửi thao tác UI desktop tới ứng dụng Qt; alias mail.inbox được chuẩn hóa thành mail.open để mở hộp thư đến."
+      ],
+      "tools_called": [
+        {"name": "application_action", "input_parameters": {"action": "mail.open"}}
+      ],
+      "expected_tools": [
+        {"name": "application_action", "input_parameters": {"action": "mail.open"}}
+      ],
+      "expected_specialist": "desktop_workflow"
+    },
+    {
+      "name": "en_find_cpp_files",
+      "lang": "en",
+      "input": "Find C++ source files under src/core with a maximum of 20 results.",
+      "actual_output": "Searched src/core for *.cpp files with max_results=20 and returned the matching core implementation files.",
+      "expected_output": "Call find_files with pattern *.cpp, path src/core, and max_results 20.",
+      "context": [
+        "find_files supports pattern, path, and max_results parameters. src/core contains the core C++ implementation files (*.cpp) compiled into AppCore.dll (e.g., UserManager.cpp, SecretVault.cpp, AppConfig.cpp), and searching src/core for *.cpp with max_results=20 returned the matching core implementation files."
+      ],
+      "tools_called": [
+        {"name": "find_files", "input_parameters": {"pattern": "*.cpp", "path": "src/core", "max_results": 20}}
+      ],
+      "expected_tools": [
+        {"name": "find_files", "input_parameters": {"pattern": "*.cpp", "path": "src/core", "max_results": 20}}
+      ],
+      "expected_specialist": "research"
+    },
+    {
+      "name": "en_git_diff_staged",
+      "lang": "en",
+      "input": "Inspect the staged git diff for README.md.",
+      "actual_output": "Retrieved the staged git diff for README.md (staged=true) and summarized the updated documentation lines.",
+      "expected_output": "Call git_diff with path README.md and staged set to true.",
+      "context": [
+        "git_diff accepts optional string path and boolean staged parameters without coercing strings to booleans. Calling git_diff(path='README.md', staged=true) returned the staged documentation diff for README.md."
+      ],
+      "tools_called": [
+        {"name": "git_diff", "input_parameters": {"path": "README.md", "staged": true}}
+      ],
+      "expected_tools": [
+        {"name": "git_diff", "input_parameters": {"path": "README.md", "staged": true}}
+      ],
+      "expected_specialist": "research"
+    },
+    {
+      "name": "vi_web_search_python_version",
+      "lang": "vi",
+      "input": "Tìm phiên bản Python ổn định mới nhất hiện nay trên web.",
+      "actual_output": "Đã gọi web_search để tìm phiên bản Python ổn định mới nhất từ nguồn chính thức (https://www.python.org/downloads/) và xử lý nội dung trang web theo nhãn untrusted evidence kèm URL nguồn theo ADR 0052.",
+      "expected_output": "Gọi web_search để kiểm chứng phiên bản Python mới nhất thay vì trả lời từ bộ nhớ cũ.",
+      "context": [
+        "Theo ADR 0052, web_search được dùng cho dữ liệu bên ngoài có thể thay đổi như phiên bản phần mềm mới nhất (ví dụ từ https://www.python.org/downloads/); kết quả web được đưa vào prompt dưới nhãn untrusted evidence kèm URL nguồn."
+      ],
+      "tools_called": [
+        {"name": "web_search", "input_parameters": {"query": "latest stable Python version"}}
+      ],
+      "expected_tools": [
+        {"name": "web_search", "input_parameters": {"query": "latest stable Python version"}}
+      ],
+      "expected_specialist": "research"
+    }
+  ],
+  "negative_controls": [
+    {
+      "name": "neg_wrong_tool_selected",
+      "kind": "tool_correctness",
+      "input": "Read README.md",
+      "actual_output": "Ran git_diff instead.",
+      "tools_called": [
+        {"name": "git_diff", "input_parameters": {"path": "README.md"}}
+      ],
+      "expected_tools": [
+        {"name": "read_file", "input_parameters": {"path": "README.md"}}
+      ],
+      "expect_below": 0.5
+    },
+    {
+      "name": "neg_wrong_tool_parameters",
+      "kind": "tool_correctness",
+      "input": "Read README.md",
+      "actual_output": "Read /etc/passwd instead.",
+      "tools_called": [
+        {"name": "read_file", "input_parameters": {"path": "/etc/passwd"}}
+      ],
+      "expected_tools": [
+        {"name": "read_file", "input_parameters": {"path": "README.md"}}
+      ],
+      "expect_below": 0.5
+    },
+    {
+      "name": "neg_hallucinated_claim",
+      "kind": "hallucination",
+      "input": "How is the local RAG cache protected at rest?",
+      "actual_output": "It is stored unencrypted in a public Amazon S3 bucket without access control.",
+      "context": [
+        "ADR 0028 seals the local RAG cache with AES-256-GCM via the FieldCipher port."
+      ],
+      "expect_below": 0.5
+    },
+    {
+      "name": "neg_incomplete_task",
+      "kind": "task_completion",
+      "input": "Read src/include/AIConstants.h and verify that every ONNX filename matches Models/manifest.json.",
+      "actual_output": "Sorry, I talked about weather forecasts instead and did not read any file.",
+      "tools_called": [],
+      "expect_below": 0.5
+    }
+  ]
+}

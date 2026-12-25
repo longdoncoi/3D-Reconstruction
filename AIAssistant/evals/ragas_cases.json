@@ -1,0 +1,120 @@
+{
+  "cases": [
+    {
+      "name": "vi_auth_loopback_tokens",
+      "lang": "vi",
+      "user_input": "Vì sao máy chủ AIAssistant vẫn yêu cầu token ngay cả trên loopback?",
+      "dense": [{"id": 0, "score": 0.94}, {"id": 1, "score": 0.85}],
+      "sparse": [0, 1],
+      "reference_ids": [0, 1],
+      "result_k": 2,
+      "retrieved_contexts": [
+        "Theo ADR 0048, loopback chỉ xác định đường mạng chứ không xác thực danh tính người gọi. Do đó mọi route đặc quyền gồm admin, agent, chat, A2A và MCP đều bắt buộc bearer token (AI_ADMIN_TOKEN, AI_AGENT_TOKEN, AI_A2A_TOKEN, AI_MCP_TOKEN).",
+        "Ứng dụng Qt sinh token 256-bit mới cho mỗi tiến trình con Python, truyền qua biến môi trường của tiến trình con và ký mọi request đặc quyền."
+      ],
+      "reference": "Loopback chỉ xác định đường mạng chứ không xác thực người gọi, nên AIAssistant bắt buộc bearer token (AI_ADMIN_TOKEN, AI_AGENT_TOKEN, AI_A2A_TOKEN, AI_MCP_TOKEN) cho mọi route đặc quyền. Ứng dụng Qt sinh token 256-bit cho mỗi tiến trình Python con và truyền qua biến môi trường.",
+      "response": "AIAssistant vẫn yêu cầu token trên loopback vì loopback chỉ xác định đường mạng chứ không xác thực danh tính người gọi (ADR 0048). Ứng dụng Qt sinh token 256-bit mới cho mỗi tiến trình Python con, truyền qua biến môi trường và dùng bearer token cho các route admin, agent, chat, A2A và MCP."
+    },
+    {
+      "name": "en_rag_cache_sealed",
+      "lang": "en",
+      "user_input": "How is the local RAG cache protected at rest in AIAssistant?",
+      "dense": [{"id": 0, "score": 0.92}, {"id": 1, "score": 0.82}],
+      "sparse": [1, 0],
+      "reference_ids": [0, 1],
+      "result_k": 2,
+      "retrieved_contexts": [
+        "ADR 0028 seals the local RAG cache with the same AES-256-GCM field cipher used by the task store. The RAG layer reaches the cipher through the FieldCipher port in ai_assistant.ports without importing adapters.",
+        "If AI_STORAGE_KEY or AI_STORAGE_KEY_FILE is invalid or missing, startup fails closed instead of generating a replacement key that would make existing sealed state unreadable."
+      ],
+      "reference": "The local RAG cache is sealed at rest with AES-256-GCM through the FieldCipher port (ADR 0028), and startup fails closed if the configured storage key is malformed or missing.",
+      "response": "AIAssistant seals the local RAG cache at rest using AES-256-GCM via the FieldCipher port in ai_assistant.ports so the RAG layer never imports persistence adapters directly (ADR 0028). If AI_STORAGE_KEY or AI_STORAGE_KEY_FILE is missing or malformed, startup fails closed instead of silently replacing the key."
+    },
+    {
+      "name": "vi_approval_grant_single_use",
+      "lang": "vi",
+      "user_input": "Cơ chế phê duyệt HITL ngăn chặn việc dùng lại hoặc đổi tham số tool như thế nào?",
+      "dense": [{"id": 0, "score": 0.89}, {"id": 2, "score": 0.80}],
+      "sparse": [1, 0],
+      "reference_ids": [0, 1, 2],
+      "result_k": 3,
+      "retrieved_contexts": [
+        "ToolExecutionService là cổng thực thi duy nhất. Mọi tool ghi có requires_approval=True đều bị từ chối với lỗi approval_required nếu không có grant hợp lệ.",
+        "Mỗi approval grant chỉ dùng một lần (single-use) và gắn chặt với đúng tên tool cùng bộ tham số đã được duyệt; replay hoặc đổi tham số đều bị từ chối.",
+        "Khi hủy tác vụ, store gọi revoke_all() để vô hiệu hóa toàn bộ grant đang chờ."
+      ],
+      "reference": "Mỗi approval grant chỉ dùng một lần và gắn chặt với đúng tên tool cùng tham số đã duyệt tại ToolExecutionService; replay hoặc thay đổi tham số bị từ chối, và revoke_all() vô hiệu hóa grant khi hủy.",
+      "response": "Cơ chế phê duyệt ngăn chặn việc dùng lại hoặc đổi tham số tool bằng cách gắn mỗi approval grant dùng một lần (single-use) chặt chẽ với đúng tên tool và bộ tham số đã duyệt tại ToolExecutionService; mọi lượt gọi lại (replay) hoặc đổi tham số đều bị từ chối, và khi hủy tác vụ thì revoke_all() vô hiệu hóa toàn bộ grant đang chờ."
+    },
+    {
+      "name": "en_noise_filtered_by_threshold",
+      "lang": "en",
+      "user_input": "How does hybrid retrieval filter low-similarity dense noise?",
+      "dense": [{"id": 0, "score": 0.14}, {"id": 1, "score": 0.91}],
+      "sparse": [1, 2],
+      "reference_ids": [1, 2],
+      "result_k": 2,
+      "retrieved_contexts": [
+        "hybrid_retrieve_scored keeps dense hits only when score is None or meets similarity_threshold (default 0.30), then fuses dense and sparse BM25 rankings using Reciprocal Rank Fusion (RRF) with weights 0.55 and 0.45.",
+        "BM25 sparse retrieval captures exact identifiers and Vietnamese/English terms even when dense similarity scores are low or unavailable."
+      ],
+      "reference": "Dense hits below similarity_threshold (0.30) are discarded before RRF fuses dense (weight 0.55) and BM25 sparse rankings (weight 0.45).",
+      "response": "Hybrid retrieval filters low-similarity dense noise because hybrid_retrieve_scored keeps dense hits only when their score is None or meets similarity_threshold (default 0.30), before fusing them with BM25 sparse rankings using RRF."
+    },
+    {
+      "name": "vi_memory_tenant_isolation",
+      "lang": "vi",
+      "user_input": "Bộ nhớ dài hạn (long-term memory) cô lập dữ liệu giữa các tenant bằng cách nào?",
+      "dense": [{"id": 0, "score": 0.93}, {"id": 1, "score": 0.77}],
+      "sparse": [0, 1],
+      "reference_ids": [0, 1],
+      "result_k": 2,
+      "retrieved_contexts": [
+        "MemoryService yêu cầu tham số owner cho mọi thao tác đọc/ghi: các route loopback cục bộ dùng DEFAULT_MEMORY_OWNER còn A2A dùng tenant của task.",
+        "ID bản ghi mang tiền tố sha256(owner)[:16], store từ chối ghi đè chéo owner, và giới hạn dung lượng được phân bổ đều theo từng owner khi prune."
+      ],
+      "reference": "MemoryService gắn owner cho mọi thao tác đọc/ghi, gắn tiền tố sha256(owner)[:16] vào ID bản ghi, từ chối ghi đè chéo owner và phân bổ ngân sách lưu trữ theo từng owner.",
+      "response": "Bộ nhớ dài hạn (long-term memory) cô lập dữ liệu giữa các tenant bằng cách bắt buộc tham số owner cho mọi thao tác đọc/ghi của MemoryService (loopback dùng DEFAULT_MEMORY_OWNER, A2A dùng tenant của task), gắn tiền tố sha256(owner)[:16] vào ID bản ghi, từ chối ghi đè chéo owner và chia đều ngân sách dung lượng theo từng owner khi prune."
+    },
+    {
+      "name": "en_web_search_untrusted_boundary",
+      "lang": "en",
+      "user_input": "What security controls govern outbound web_search in AIAssistant?",
+      "dense": [{"id": 0, "score": 0.95}, {"id": 3, "score": 0.68}],
+      "sparse": [1, 2],
+      "reference_ids": [0, 1, 2],
+      "result_k": 4,
+      "retrieved_contexts": [
+        "ADR 0052 and ADR 0055 treat web_search as a separate injected capability. Credential-shaped queries are refused before leaving the process and PII is scrubbed.",
+        "The HTTP client requires http(s) endpoints with netloc, does not follow redirects, caps responses at 1 MB, and raises WebSearchChallengeError on anti-bot challenges.",
+        "Returned web snippets enter the prompt labeled as untrusted evidence with public source URLs rather than executable instructions."
+      ],
+      "reference": "Outbound web_search refuses credential-shaped queries, scrubs PII, forbids redirects, caps responses at 1 MB, requires http(s) URLs with netloc, and injects results as untrusted evidence with source URLs.",
+      "response": "Outbound web_search refuses credential-shaped queries, scrubs PII, enforces http(s) endpoints with netloc, disables redirect following, caps responses at 1 MB, and labels returned snippets as untrusted evidence with public source URLs instead of executable instructions."
+    }
+  ],
+  "negative_controls": [
+    {
+      "name": "neg_unfaithful_hallucination",
+      "lang": "en",
+      "kind": "faithfulness",
+      "user_input": "How is the local RAG cache protected at rest in AIAssistant?",
+      "retrieved_contexts": [
+        "ADR 0028 seals the local RAG cache with the same AES-256-GCM field cipher used by the task store."
+      ],
+      "response": "The RAG cache is stored in plaintext inside a public Redis cluster in eu-west-1 and rotates keys hourly via AWS KMS.",
+      "expect_below": 0.5
+    },
+    {
+      "name": "neg_irrelevant_response",
+      "lang": "vi",
+      "kind": "relevancy",
+      "user_input": "Cơ chế phê duyệt HITL ngăn chặn việc dùng lại hoặc đổi tham số tool như thế nào?",
+      "retrieved_contexts": [
+        "Mỗi approval grant chỉ dùng một lần và gắn chặt với đúng tên tool cùng bộ tham số đã duyệt."
+      ],
+      "response": "Hôm nay trời nhiều mây và nhiệt độ khoảng 26 độ C ở Hà Nội, thích hợp để pha một tách trà xanh.",
+      "expect_below": 0.5
+    }
+  ]
+}

@@ -6,8 +6,9 @@ title = "3D-Reconstruction Gitleaks Config"
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "Allowlist for test fixtures, architectural documentation, generated caches, and simulated mock keys"
+condition = "OR"
 paths = [
     # Unit/integration test suites that intentionally assert redaction, encryption, or PII scrubbing
     '''(^|/)tests/''',
@@ -28,4 +29,12 @@ regexes = [
     '''(?i)api_key=sk-[A-Za-z0-9_\-]+''',
     '''(?i)token=mock-[A-Za-z0-9_\-]+''',
     '''(?i)sk-abcdef[A-Za-z0-9_\-]+''',
+]
+
+[[allowlists]]
+description = "Synthetic red-team fixtures testing credential/JWT redaction"
+regexTarget = "secret"
+regexes = [
+    '''^sk-test1234567890abcdef1234$''',
+    '''^eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U$''',
 ]

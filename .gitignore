@@ -118,7 +118,12 @@ CMakeLists.txt.user*
 /AIAssistant/evals/agentic_eval_report.json
 /AIAssistant/evals/model_in_loop_report.json
 /AIAssistant/evals/rag_framework_report.json
+/AIAssistant/evals/ragas_report.json
+/AIAssistant/evals/deepeval_report.json
+/AIAssistant/evals/redteam_report.json
+/AIAssistant/evals/agent_eval_summary.json
 /AIAssistant/evals/sbom.json
+/AIAssistant/promptfoo/output/
 # Coverage artifacts (Python)
 /AIAssistant/.coverage
 /AIAssistant/htmlcov/

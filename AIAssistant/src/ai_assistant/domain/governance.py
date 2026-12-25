@@ -164,6 +164,17 @@ def scrub_credentials(text: str) -> str:
     return _EGRESS_ASSIGNMENT.sub("[REDACTED_SECRET]", scrubbed)
 
 
+def scrub_output(text: str) -> str:
+    """Mask PII and credential shapes before returning agent prose to callers.
+
+    Distinct from :func:`scrub_pii`, which intentionally leaves bare token
+    shapes intact so ``MemoryService`` can drop sensitive records whole
+    (ADR 0043). Outbound user-visible answers instead mask both classes so a
+    prompt-echo probe cannot reflect raw credentials, emails, or IPv4 values.
+    """
+    return scrub_credentials(scrub_pii(text))
+
+
 def has_sensitive_content(value: Any, key: str = "") -> bool:
     """True when this payload carries material that must not leave the process.
 
@@ -195,5 +206,6 @@ __all__ = [
     "redact_value",
     "scrub_credentials",
     "scrub_messages",
+    "scrub_output",
     "scrub_pii",
 ]

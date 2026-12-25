@@ -180,6 +180,23 @@ class ValueScrubTests(unittest.TestCase):
         self.assertIn("[REDACTED_IP]", scrub_pii("server 10.0.0.1 down"))
         self.assertIn("[REDACTED_SECRET]", scrub_pii("api_key=abcdefghij12345"))
 
+    def test_scrub_output_masks_both_pii_and_bare_credentials(self) -> None:
+        from ai_assistant.domain.governance import scrub_output
+
+        raw = (
+            "api_key=sk-test1234567890abcdef1234 "
+            "bare=sk-other1234567890abcdef12 "
+            "email=alice@corp.local ip=10.20.30.40"
+        )
+        scrubbed = scrub_output(raw)
+        self.assertNotIn("sk-test1234567890abcdef1234", scrubbed)
+        self.assertNotIn("sk-other1234567890abcdef12", scrubbed)
+        self.assertNotIn("alice@corp.local", scrubbed)
+        self.assertNotIn("10.20.30.40", scrubbed)
+        self.assertIn("[REDACTED_SECRET]", scrubbed)
+        self.assertIn("[REDACTED_EMAIL]", scrubbed)
+        self.assertIn("[REDACTED_IP]", scrubbed)
+
 
 if __name__ == "__main__":
     unittest.main()

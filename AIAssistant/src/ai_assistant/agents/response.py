@@ -10,8 +10,9 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
+from ..domain.governance import scrub_output
 from ..observability.tracing import current_traceparent
 from ..orchestration.state import Step, has_step_type
 from .deps import RunDeps
@@ -162,13 +163,28 @@ def _pending_response(
     }
 
 
+def _scrub_output_steps(steps: list[Step]) -> list[Step]:
+    """Mask PII and credential shapes inside user-visible answer steps."""
+    scrubbed: list[Step] = []
+    for step in steps:
+        content = step.get("content")
+        if step.get("type") in {"final_answer", "step_answer"} and isinstance(content, str):
+            clean = dict(step)
+            clean["content"] = scrub_output(content)
+            scrubbed.append(cast(Step, clean))
+        else:
+            scrubbed.append(step)
+    return scrubbed
+
+
 def _completed_response(*, pending_status: str, session_id: str, state: dict[str, Any],
                         steps: list[Step], prior_step_count: int, request_started: float) -> dict[str, Any]:
     """The terminal response, guaranteeing one ``final_answer`` step exists."""
     if not any(has_step_type(step, "final_answer") for step in steps):
         steps.append({"type": "final_answer", "content": "Agent đã kết thúc mà chưa có kết luận."})
     return {
-        "status": pending_status, "session_id": session_id, "steps": steps,
+        "status": pending_status, "session_id": session_id,
+        "steps": _scrub_output_steps(steps),
         "prior_step_count": prior_step_count,
         "iterations": state["iteration"],
         "total_ms": round((time.monotonic() - request_started) * 1000),
