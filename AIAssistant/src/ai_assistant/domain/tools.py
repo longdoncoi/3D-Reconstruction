@@ -27,7 +27,14 @@ class SideEffect(StrEnum):
 #: The provenance id of the built-in catalogue.  It is always allowed: the
 #: third-party ``plugins.toml`` allow-list decides which plugin distributions
 #: may register, never whether the product's own tools exist.
-BUILTIN_PLUGIN_ID = "builtin.legacy-tools"
+BUILTIN_PLUGIN_ID = "builtin.tools"
+
+# Retired desktop identifiers stay reserved: plugins may not republish them
+# with a different scope. No identifier is rewritten during execution.
+RETIRED_TOOL_NAMES = frozenset({
+    "app_action_viewer", "app_action_reconstruction", "app_action_ai",
+    "app_action_general", "application_actions", "app_action", "desktop_action", "ui_action",
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +59,7 @@ class ToolSpec:
         membership test and was then mapped to ``read_only`` — the one failure
         mode where an unknown label *widened* a tool's authority instead of
         closing it. The chokepoint is the record itself so every construction
-        path (legacy catalogue, plugin registration, a test fake) is covered.
+        path (builtin catalogue, plugin registration, a test fake) is covered.
         """
         if (not isinstance(self.timeout_seconds, int)
                 or isinstance(self.timeout_seconds, bool)

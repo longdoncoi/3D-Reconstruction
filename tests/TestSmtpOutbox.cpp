@@ -16,6 +16,8 @@
  */
 class TestSmtpOutbox : public QObject {
     Q_OBJECT
+    UserManager m_manager;
+    IUserManager &users = m_manager;
 
 private slots:
     void nullUserManagerFails();
@@ -36,10 +38,10 @@ void TestSmtpOutbox::unconfiguredSenderFails()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    QVERIFY(UserManager::instance()->loadConfig(dir.filePath("Config.ini")));
-    UserManager::instance()->logout();
+    QVERIFY(users.loadConfig(dir.filePath("Config.ini")));
+    users.logout();
 
-    SmtpOutbox outbox(UserManager::instance());
+    SmtpOutbox outbox(&users);
     QString error;
     QVERIFY(!outbox.send("a@example.com", "b@example.com",
                          "subject", "body", error));
@@ -51,11 +53,11 @@ void TestSmtpOutbox::senderMismatchFails()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    QVERIFY(UserManager::instance()->loadConfig(dir.filePath("Config.ini")));
-    UserManager::instance()->logout();
-    UserManager::instance()->setSmtpCredentials("configured@example.com", "secret");
+    QVERIFY(users.loadConfig(dir.filePath("Config.ini")));
+    users.logout();
+    users.setSmtpCredentials("configured@example.com", "secret");
 
-    SmtpOutbox outbox(UserManager::instance());
+    SmtpOutbox outbox(&users);
     QString error;
     QVERIFY(!outbox.send("other@example.com", "b@example.com",
                          "subject", "body", error));

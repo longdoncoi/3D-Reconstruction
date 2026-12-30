@@ -8,6 +8,7 @@
 
 class APP_EXPORT HtmlUtilities {
 public:
+    static bool looksLikeMailHtml(const QString &body);
     static QString mdToHtml(QString txt);
 };
 

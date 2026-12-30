@@ -323,50 +323,17 @@
     }
   },
   {
-    "name": "app_action_viewer",
-    "description": "Run a Viewer desktop action. Use this EXACTLY when the user wants to OPEN or LOAD a pre-existing 3D model, 2D image, or DICOM series from disk. Supported actions: viewer.load_2d (use this for loading a single 2D image), viewer.load_3d, viewer.load_dicom. DO NOT use this tool for viewing reconstructed models. Use it for loading/opening external static files.",
+    "name": "application_action",
+    "description": "Execute one canonical desktop action for the current plan step.",
     "parameters": {
       "action": {
         "type": "string",
-        "description": "One of: viewer.load_2d, viewer.load_3d, viewer.load_dicom",
-        "required": true
-      }
-    }
-  },
-  {
-    "name": "app_action_reconstruction",
-    "description": "Run a 3D Reconstruction desktop action. Use this when the user wants to perform 3D reconstruction tasks: load a dataset of source images for 3D reconstruction, start the reconstruction process, or view/close the RESULTING 3D point cloud model. Supported actions: reconstruction.load_images (use ONLY for loading multiple images to build a 3D model, NOT for a single 2D image), reconstruction.start_reconstruction, reconstruction.view_3d_model, reconstruction.close_3d_model. NOTE: reconstruction.view_3d_model is ONLY for showing the generated reconstruction result, NOT for loading a 3D file from disk.",
-    "parameters": {
-      "action": {
-        "type": "string",
-        "description": "One of: reconstruction.load_images, reconstruction.start_reconstruction, reconstruction.view_3d_model, reconstruction.close_3d_model",
-        "required": true
-      }
-    }
-  },
-  {
-    "name": "app_action_ai",
-    "description": "Run an AI / Deep Learning desktop action. Use this for AI detection, segmentation, video tracking, hiding results, training a model, or viewing training charts. Supported actions: ai.run_detection, ai.run_segmentation, ai.video_tracking, ai.hide_results, ai.training_model, ai.view_training_charts.",
-    "parameters": {
-      "action": {
-        "type": "string",
-        "description": "One of the supported ai.* actions",
-        "required": true
-      }
-    }
-  },
-  {
-    "name": "app_action_general",
-    "description": "Run general application actions: opening/closing AI assistant, reloading assistant components, mail, settings, language, and authentication. Supported actions: assistant.open, assistant.close, assistant.reload_model, assistant.reload_rag, assistant.reload_agent, assistant.reload_server, mail.open, mail.close, mail.settings, help.about, language.change, admin.settings, admin.change_avatar, admin.change_password, admin.logout, admin.login. Use language.change with language='vi' or language='en'.",
-    "parameters": {
-      "action": {
-        "type": "string",
-        "description": "One of the supported general actions",
+        "description": "Canonical desktop action id",
         "required": true
       },
       "language": {
         "type": "string",
-        "description": "Only for language.change: 'vi' or 'en'",
+        "description": "Required only for language.change, vi or en",
         "required": false
       },
       "username": {

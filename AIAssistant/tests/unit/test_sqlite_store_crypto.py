@@ -9,6 +9,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ai_assistant.adapters.persistence.sqlite_store import SqliteTaskStore
 from ai_assistant.adapters.persistence.storage_crypto import (
@@ -494,12 +495,17 @@ class EncryptedSqliteTaskStoreTests(unittest.TestCase):
             finally:
                 connection.close()
 
-            reopened = SqliteTaskStore(path, cipher=_cipher())
+            cipher = _cipher()
+            reopened = SqliteTaskStore(path, cipher=cipher)
             try:
-                with self.assertRaises(StorageDecryptionError):
-                    reopened.get(task.id)
-                with self.assertRaises(StorageDecryptionError):
-                    list(reopened.events(task.id))
+                # The store must reject unsealed input before passing it to
+                # any injected cipher, even when that cipher also rejects it.
+                with patch.object(cipher, "open", wraps=cipher.open) as decrypt:
+                    with self.assertRaises(StorageDecryptionError):
+                        reopened.get(task.id)
+                    with self.assertRaises(StorageDecryptionError):
+                        list(reopened.events(task.id))
+                    self.assertTrue(all(is_sealed(call.args[0]) for call in decrypt.call_args_list))
             finally:
                 reopened.close()
 

@@ -1,8 +1,7 @@
 """Guard-path coverage for platform path resolution.
 
 ``resolve_paths`` merges three operator signals — an explicit directory, the
-``APP_DATA_DIR`` environment override and the on-disk default — plus a legacy
-``AITraining`` migration for models and caches. Each source is pinned, as is
+``APP_DATA_DIR`` environment override and the on-disk default. Each source is pinned, as is
 the ``PermissionError`` tolerance on the docs directory (a read-only project
 root must not break startup) and the cross-drive fallback of
 ``safe_relpath``.
@@ -72,18 +71,14 @@ class DataDirSourceTests(unittest.TestCase):
             self.assertEqual(paths.project_root, Path(project).resolve())
             self.assertEqual(paths.logs_dir, Path(project).resolve() / "AIAssistant" / "logs")
 
-    def test_a_legacy_training_cache_is_reused_until_it_migrates(self):
-        """Models/Cache fall back to ``AITraining`` when the new names are absent."""
+    def test_old_training_tree_is_never_selected_implicitly(self):
+        """The service owns its models and cache paths."""
         with tempfile.TemporaryDirectory() as project:
             legacy_models = Path(project) / "AITraining" / "Models"
             legacy_models.mkdir(parents=True)
             paths = resolve_paths(Path(project) / "AIAssistant")
-            self.assertEqual(paths.models_dir, legacy_models.resolve())
-            # ...but an existing new directory always wins.
-            fresh_models = Path(project) / "Models"
-            fresh_models.mkdir()
-            self.assertEqual(resolve_paths(Path(project) / "AIAssistant").models_dir,
-                             fresh_models.resolve())
+            self.assertEqual(paths.models_dir, (Path(project) / "Models").resolve())
+            self.assertTrue(legacy_models.is_dir())
 
 
 class DocsToleranceTests(unittest.TestCase):

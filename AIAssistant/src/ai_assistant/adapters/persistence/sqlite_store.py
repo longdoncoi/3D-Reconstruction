@@ -85,7 +85,6 @@ class SqliteTaskStore:
         self._cipher = cipher
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(str(self._path), check_same_thread=False)
-        self._sealed_state = False
         try:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA foreign_keys=ON")
@@ -205,13 +204,6 @@ class SqliteTaskStore:
                     # the content it will hold from now on is sealed in the
                     # row-bound format.
                     self._conn.execute(f"PRAGMA user_version = {ROW_BOUND_SCHEMA_VERSION}")
-            # From here on the store is in the *sealed regime*: every content
-            # column was written through the cipher, so a value that is not a
-            # sealed envelope is not authentic and is refused on read. The
-            # binary artifacts already refuse an unsealed file for exactly
-            # this reason (``open_bytes``); the text columns now behave the
-            # same way.
-            self._sealed_state = cipher is not None
 
     def _has_unsealed_content(self, cipher: FieldCipher) -> bool:
         """Whether any content column or event payload is not sealed.
@@ -398,7 +390,7 @@ class SqliteTaskStore:
             row = cursor.fetchone()
         if row is None:
             return None
-        return _row_to_task(row, self._cipher, require_sealed=self._sealed_state)
+        return _row_to_task(row, self._cipher)
 
     def save(self, task: AgentTask) -> None:
         now = _now()
@@ -492,8 +484,7 @@ class SqliteTaskStore:
                 "seq": rowid,
                 "kind": kind,
                 "data": json.loads(
-                    _open_text(self._cipher, data_json, event_context(task_id),
-                               require_sealed=self._sealed_state)
+                    _open_text(self._cipher, data_json, event_context(task_id))
                 ),
                 "created_at": created_at,
             }
@@ -531,7 +522,7 @@ class SqliteTaskStore:
                 )
             rows = cursor.fetchall()
         for row in rows:
-            yield _row_to_task(row, self._cipher, require_sealed=self._sealed_state)
+            yield _row_to_task(row, self._cipher)
 
     def prune(self, retention_days: int) -> int:
         """Delete terminal tasks older than the window, events included."""
@@ -704,34 +695,24 @@ def _reseal_optional(
     return reseal_text(old, new, value, context=context)
 
 
-def _open_text(cipher: FieldCipher | None, value: str, context: str, *,
-               require_sealed: bool = False) -> str:
-    """Decrypt one content column.
-
-    ``require_sealed`` is the store's *sealed regime* flag: once the store
-    has migrated its rows, a value that is not a sealed envelope is not
-    authentic. Serving it would be an AEAD downgrade — the GCM tag would
-    never get the chance to reject the substituted payload, and the caller
-    would receive it as if the platform had written it.
-    """
+def _open_text(cipher: FieldCipher | None, value: str, context: str) -> str:
+    """Reject unsealed values at the store boundary whenever a cipher is configured."""
     if cipher is None:
         if is_sealed(value):
             message = "encrypted state cannot be read without AI_STORAGE_KEY or its key file"
             raise StorageKeyError(message)
         return value
-    if require_sealed and not cipher.is_sealed(value):
+    if not cipher.is_sealed(value):
         message = f"{context} is not a sealed envelope"
         raise StorageDecryptionError(message)
     return cipher.open(value, context=context)
 
 
-def _open_optional(cipher: FieldCipher | None, value: str | None, context: str, *,
-                   require_sealed: bool = False) -> str | None:
-    return None if value is None else _open_text(cipher, value, context, require_sealed=require_sealed)
+def _open_optional(cipher: FieldCipher | None, value: str | None, context: str) -> str | None:
+    return None if value is None else _open_text(cipher, value, context)
 
 
-def _row_to_task(row: tuple[str, ...], cipher: FieldCipher | None, *,
-                 require_sealed: bool = False) -> AgentTask:
+def _row_to_task(row: tuple[str, ...], cipher: FieldCipher | None) -> AgentTask:
     (tid, capability, message, status_str, result_json, error, metadata_json, context_id,
      classification, origin, owner, row_identity, created_at, updated_at) = row
     # The identity is authenticated *before* the row is served: the sealed
@@ -739,7 +720,7 @@ def _row_to_task(row: tuple[str, ...], cipher: FieldCipher | None, *,
     # edited outside the platform — the owner was changed, the classification
     # downgraded or the status forged — and the row is refused.
     _verify_identity(
-        tid, row_identity, cipher, require_sealed=require_sealed,
+        tid, row_identity, cipher,
         columns={
             "owner": owner,
             "classification": classification,
@@ -751,12 +732,10 @@ def _row_to_task(row: tuple[str, ...], cipher: FieldCipher | None, *,
     return AgentTask(
         id=tid,
         capability=capability,
-        message=_open_text(cipher, message, task_context(tid, "message"),
-                           require_sealed=require_sealed),
+        message=_open_text(cipher, message, task_context(tid, "message")),
         context_id=context_id,
         metadata=json.loads(
-            _open_text(cipher, metadata_json, task_context(tid, "metadata"),
-                       require_sealed=require_sealed)
+            _open_text(cipher, metadata_json, task_context(tid, "metadata"))
         ) if metadata_json else {},
         # Parsed, not defaulted: the classification decides whether this task may
         # leave the trust boundary, and an unparseable value must fail loudly
@@ -768,11 +747,9 @@ def _row_to_task(row: tuple[str, ...], cipher: FieldCipher | None, *,
         created_at=_epoch(created_at),
         updated_at=_epoch(updated_at),
         result=json.loads(
-            _open_text(cipher, result_json, task_context(tid, "result"),
-                       require_sealed=require_sealed)
+            _open_text(cipher, result_json, task_context(tid, "result"))
         ) if result_json else None,
-        error=_open_optional(cipher, error, task_context(tid, "error"),
-                             require_sealed=require_sealed),
+        error=_open_optional(cipher, error, task_context(tid, "error")),
     )
 
 
@@ -781,7 +758,6 @@ def _verify_identity(
     sealed_identity: str | None,
     cipher: FieldCipher | None,
     *,
-    require_sealed: bool,
     columns: Mapping[str, str],
 ) -> None:
     """Refuse a row whose identity does not match its sealed bundle.
@@ -798,8 +774,7 @@ def _verify_identity(
         message = f"task {task_id} carries no authenticated identity"
         raise StorageDecryptionError(message)
     bundle = json.loads(
-        _open_text(cipher, sealed_identity, task_context(task_id, "identity"),
-                   require_sealed=require_sealed)
+        _open_text(cipher, sealed_identity, task_context(task_id, "identity"))
     )
     for key, actual in columns.items():
         if bundle.get(key) != actual:

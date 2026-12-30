@@ -18,7 +18,6 @@ from unittest.mock import patch
 
 import ai_assistant.tools.action_manifest as manifest_mod
 from ai_assistant.tools.action_manifest import (
-    looks_like_ui_action,
     validate_action_params,
 )
 
@@ -60,7 +59,7 @@ class ManifestFileTests(unittest.TestCase):
             ]}), encoding="utf-8")
             def _check():
                 self.assertEqual(manifest_mod.manifest()["actions"][0]["id"], "open_app")
-                self.assertEqual(manifest_mod.canonical_action("open"), "open_app")
+                self.assertIsNone(manifest_mod.canonical_action("open"))
             _run_with_manifest_file(good, _check)
 
 
@@ -89,12 +88,6 @@ class ParameterContractTests(unittest.TestCase):
             result, error = validate_action_params({"action": "open_app", "app": "calc"})
             self.assertIsNone(error)
             self.assertEqual(result["action"], "open_app")
-
-
-class DeprecatedProbeTests(unittest.TestCase):
-    def test_the_deprecated_ui_action_probe_always_says_no(self):
-        self.assertFalse(looks_like_ui_action("open the browser"))
-        self.assertFalse(looks_like_ui_action(""))
 
 
 if __name__ == "__main__":

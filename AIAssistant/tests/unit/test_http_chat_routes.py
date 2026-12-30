@@ -363,14 +363,14 @@ class ChatRoutesTest(unittest.TestCase):
         self.assertEqual(llm_module.lease.exited, 1)
         self.assertFalse(llm_module.lease.active)
 
-    def test_uses_create_chat_completion_when_generate_missing(self) -> None:
+    def test_raw_llama_handle_is_rejected(self) -> None:
         llm = SimpleNamespace(create_chat_completion=_fake_generate)
         client, _ = _build_client(llm_module=_make_llm_module(llm=llm))
         response = client.post(
             "/v1/chat/completions",
             json={"messages": [{"role": "user", "content": "hi"}]},
         )
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 500)
 
     def test_attachments_scan_until_the_first_image(self) -> None:
         """A non-image attachment moves the scan on; the first real image wins."""

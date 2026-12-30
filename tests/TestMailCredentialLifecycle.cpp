@@ -17,11 +17,13 @@
  *    reused after the user changes state,
  *  - with no logged-in user the service reports no credentials.
  *
- * Uses the real UserManager singleton with a throwaway INI (same pattern as
+ * Uses a fixture-owned UserManager with a throwaway INI (same pattern as
  * TestUserManagerCrypto) — no network is touched.
  */
 class TestMailCredentialLifecycle : public QObject {
     Q_OBJECT
+    UserManager m_manager;
+    IUserManager &users = m_manager;
 
 private slots:
     void initTestCase();
@@ -61,11 +63,11 @@ void TestMailCredentialLifecycle::noCredentialsWithoutLogin()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    UserManager::instance()->loadConfig(dir.path() + "/users.ini");
-    UserManager::instance()->logout();
+    users.loadConfig(dir.path() + "/users.ini");
+    users.logout();
 
-    MailService svc(UserManager::instance(), UserManager::instance(),
-                       UserManager::instance());
+    MailService svc(&users, &users,
+                       &users);
     QVERIFY(!svc.hasCredentials());
     QVERIFY(svc.senderEmail().isEmpty());
 }
@@ -74,13 +76,13 @@ void TestMailCredentialLifecycle::credentialsCachedForCurrentUser()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    UserManager::instance()->loadConfig(dir.path() + "/users.ini");
+    users.loadConfig(dir.path() + "/users.ini");
 
     QString err;
-    QVERIFY(UserManager::instance()->login("admin", "1", err));
+    QVERIFY(users.login("admin", "1", err));
 
-    MailService svc(UserManager::instance(), UserManager::instance(),
-                       UserManager::instance());
+    MailService svc(&users, &users,
+                       &users);
     QVERIFY(!svc.hasCredentials());
 
     svc.setCredentials("bot@example.com", "s3cret", "Bot");
@@ -89,29 +91,29 @@ void TestMailCredentialLifecycle::credentialsCachedForCurrentUser()
 
     // A fresh instance must see the same account — the cache is derived from
     // persisted user state, not from in-memory leftovers.
-    MailService fresh(UserManager::instance(), UserManager::instance(),
-                       UserManager::instance());
+    MailService fresh(&users, &users,
+                       &users);
     QVERIFY(fresh.hasCredentials());
     QCOMPARE(fresh.senderEmail(), QString("bot@example.com"));
 
-    UserManager::instance()->logout();
+    users.logout();
 }
 
 void TestMailCredentialLifecycle::credentialsInvalidatedOnLogout()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    UserManager::instance()->loadConfig(dir.path() + "/users.ini");
+    users.loadConfig(dir.path() + "/users.ini");
 
     QString err;
-    QVERIFY(UserManager::instance()->login("admin", "1", err));
+    QVERIFY(users.login("admin", "1", err));
 
-    MailService svc(UserManager::instance(), UserManager::instance(),
-                       UserManager::instance());
+    MailService svc(&users, &users,
+                       &users);
     svc.setCredentials("bot@example.com", "s3cret", "Bot");
     QVERIFY(svc.hasCredentials());
 
-    UserManager::instance()->logout();
+    users.logout();
 
     // P0 regression: stale credentials must NOT survive a logout.
     QVERIFY(!svc.hasCredentials());
@@ -126,11 +128,11 @@ void TestMailCredentialLifecycle::sendingWithoutAnAccountIsRefused()
     // happened.
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    UserManager::instance()->loadConfig(dir.path() + "/users.ini");
-    UserManager::instance()->logout();
+    users.loadConfig(dir.path() + "/users.ini");
+    users.logout();
 
-    MailService svc(UserManager::instance(), UserManager::instance(),
-                    UserManager::instance());
+    MailService svc(&users, &users,
+                    &users);
 
     MailMessage message;
     message.to = QStringLiteral("someone@example.com");
@@ -149,13 +151,13 @@ void TestMailCredentialLifecycle::signatureIsStoredPerUser()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    QVERIFY(UserManager::instance()->loadConfig(dir.path() + "/users.ini"));
+    QVERIFY(users.loadConfig(dir.path() + "/users.ini"));
 
     QString err;
-    QVERIFY(UserManager::instance()->login("admin", "1", err));
+    QVERIFY(users.login("admin", "1", err));
 
-    MailService svc(UserManager::instance(), UserManager::instance(),
-                       UserManager::instance());
+    MailService svc(&users, &users,
+                       &users);
     // With no stored preference the signature is derived from the display
     // name — never empty for a logged-in account.
     QVERIFY(!svc.signature().isEmpty());
@@ -166,15 +168,15 @@ void TestMailCredentialLifecycle::signatureIsStoredPerUser()
 
     // A fresh instance reads the persisted value back — the signature is
     // account state, not in-memory leftovers.
-    MailService fresh(UserManager::instance(), UserManager::instance(),
-                       UserManager::instance());
+    MailService fresh(&users, &users,
+                       &users);
     QCOMPARE(fresh.signature(), signature);
     QCOMPARE(fresh.displayName(), svc.displayName());
 
     // Logging out drops it with the rest of the account state: a stale
     // signature must never be attached to the next user's mail.
-    UserManager::instance()->logout();
-    MailService afterLogout(UserManager::instance(), UserManager::instance(),
-                       UserManager::instance());
+    users.logout();
+    MailService afterLogout(&users, &users,
+                       &users);
     QVERIFY(afterLogout.signature().isEmpty());
 }

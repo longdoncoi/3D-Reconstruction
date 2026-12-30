@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
 from ai_assistant.adapters.persistence.pending_store import PendingActionStore
 from ai_assistant.adapters.persistence.sqlite_store import (
@@ -56,7 +56,8 @@ from ai_assistant.adapters.persistence.storage_crypto import (
     reseal_text,
 )
 from ai_assistant.config.paths import resolve_paths
-from ai_assistant.settings import ArchitectureSettings, storage_key, storage_key_location
+from ai_assistant.settings import ArchitectureSettings
+from scripts.upgrade_state import existing_cipher
 
 #: The composition root's base directory (``…/AIAssistant/src``): the paths
 #: below are resolved exactly the way ``bootstrap.server`` resolves them.
@@ -100,7 +101,7 @@ class _Report:
 
 def _state_files(state_dir: Path) -> tuple[Path, Path]:
     """The task database and the pending-action file inside ``state_dir``."""
-    task_db = state_dir / "Cache" / TASKS_DB if (state_dir / "Cache" / TASKS_DB).exists() else state_dir / TASKS_DB
+    task_db = state_dir / "Cache" / TASKS_DB
     return task_db, state_dir / PENDING_FILE
 
 
@@ -110,7 +111,7 @@ def _state_dirs(data_dir: str) -> tuple[Path, Path]:
     Without an override the paths are the ones the composition root uses:
     the task store and the pending store live in ``settings.data_dir`` and the
     RAG cache in ``paths.cache_dir``. ``--data-dir`` points at the directory
-    that holds ``tasks.sqlite`` and ``pending_agent_actions.json``; the cache
+    that holds ``Cache/tasks.sqlite`` and ``pending_agent_actions.json``; the cache
     is then expected in ``<data-dir>/Cache``.
     """
     if data_dir:
@@ -234,20 +235,7 @@ def _old_cipher(args: argparse.Namespace) -> AesGcmFieldCipher:
         return cipher_from_key_text(args.old_key, source="--old-key")
     if args.old_key_file:
         return cipher_from_key_file(Path(args.old_key_file))
-    configured = storage_key()
-    if configured:
-        return cipher_from_key_text(configured, source="AI_STORAGE_KEY")
-    path, explicit = storage_key_location()
-    if path.exists():
-        return cipher_from_key_file(path)
-    if explicit:
-        message = f"AI_STORAGE_KEY_FILE does not exist: {path}"
-        raise StorageKeyError(message)
-    message = (
-        "no at-rest key is configured: set AI_STORAGE_KEY / AI_STORAGE_KEY_FILE "
-        "or pass --old-key / --old-key-file"
-    )
-    raise StorageKeyError(message)
+    return existing_cipher()
 
 
 def _new_cipher(args: argparse.Namespace) -> AesGcmFieldCipher:
@@ -415,7 +403,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--data-dir",
         default="",
-        help="Directory holding tasks.sqlite and pending_agent_actions.json.",
+        help="Directory holding Cache/tasks.sqlite and pending_agent_actions.json.",
     )
     return parser.parse_args(argv)
 

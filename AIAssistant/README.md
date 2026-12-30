@@ -112,7 +112,6 @@ AIAssistant/
 │  │  ├─ sandbox.py                   # Sandbox policy-first cho công cụ phá huỷ (run_command…)
 │  │  ├─ verified_write.py            # Commit write/create qua directory handle đã xác minh
 │  │  ├─ action_manifest.py           # Hợp đồng hành động desktop có phiên bản (chia sẻ với C++)
-│  │  ├─ aliases.py                   # Alias tên tool tương thích
 │  │  ├─ lsp_client.py                # Client LSP cho công cụ của Coding Agent
 │  │  └─ builtin/
 │  │     ├─ __init__.py               # builtin tools package
@@ -156,10 +155,9 @@ AIAssistant/
 │  │
 │  ├─ adapters/                       # ── LỚP ADAPTERS: cách ly protocol ──
 │  │  ├─ __init__.py                  # Triển khai port của application layer
-│  │  ├─ a2a.py                       # Re-export tương thích ngược (ADR 0005)
 │  │  ├─ a2a_models.py                # Schema request/response A2A 0.3 (Pydantic)
 │  │  ├─ a2a_payloads.py              # Build payload, map state, redaction dữ liệu nhạy cảm
-│  │  ├─ a2a_router.py                # Router FastAPI A2A: /message:send, /tasks/*, /a2a/tasks/*
+│  │  ├─ a2a_router.py                # Router FastAPI A2A: /message:send, /tasks/*, /a2a (JSON-RPC)
 │  │  ├─ a2a_client.py                # TrustedA2AClient — transport remota duy nhất, allowlist-only
 │  │  ├─ a2a_protocol.py              # RemoteAgentRegistry + A2ARouter (khám phá và định tuyến A2A)
 │  │  ├─ mcp.py                       # McpToolServer — máy chủ công cụ MCP
@@ -232,13 +230,14 @@ AIAssistant/
 │  ├─ mutation_check.py               # Đảo từng quyết định trọng yếu; test sở hữu phải fail
 │  ├─ generate_sbom.py                # CycloneDX: distribution từ lock + artifact GGUF (ADR 0023)
 │  ├─ rekey_storage.py                # Xoay khoá at-rest: --verify / --dry-run / xoay (ADR 0030)
+│  ├─ upgrade_state.py                # Chuyển khóa Windows, SQLite và hàng đợi khi đã dừng ghi
 │  ├─ migrate_state_row_binding.py    # Ràng buộc state cũ theo dòng: --verify / re-bind (ADR 0037)
 │  └─ verify_models.py                # Pre-flight OK/MISSING/MISMATCH cho GGUF đã tải (ADR 0023)
 ├─ tests/
 │  ├─ unit/                           # Hành vi từng module (concurrency, approval, streaming…)
 │  ├─ integration/                    # Composition root, orchestration, A2A e2e, guard ranh giới AST
 │  └─ contract/                       # Hợp đồng Qt ↔ server và multi-agent
-├─ Docs/adr/                          # 68 Architecture Decision Record (0001–0068)
+├─ Docs/adr/                          # 69 Architecture Decision Record (0001–0069)
 ├─ Docs/archive/                      # Tài liệu đã hạ cấp (giữ để tham chiếu)
 ├─ Docs/RUNBOOK.md                    # SLO, cảnh báo, quy trình production (ADR 0024)
 ├─ Dockerfile                         # Image non-root (không kèm trọng số; mount Models/ + data)
@@ -507,9 +506,10 @@ Graph chỉ dùng ba tool bên ngoài là `web_search`, `rag_search` và
   (`_handle_step_answer`, `_handle_final_answer`, `_handle_validation_error`,
   `_handle_forbidden_transfer`, `_guard_step_action_mismatch`,
   `_guard_duplicate_failed_call`, `_dispatch_tool_call`).
-* **Adapter A2A (ADR 0005).** `adapters/a2a.py` (310 dòng) được tách thành
-  `a2a_models.py` (schema), `a2a_payloads.py` (payload + redaction),
-  `a2a_router.py` (route) và `a2a.py` (re-export tương thích).
+* **Adapter A2A (ADR 0069).** Import trực tiếp từ `ai_assistant.adapters.a2a_models`,
+  `a2a_payloads` hoặc `a2a_router`. Gửi hội thoại qua `message.contextId`.
+  Đăng ký nhận trạng thái bằng `POST /tasks/{id}:subscribe` và đọc kết quả
+  cuối bằng `GET /tasks/{id}`.
 * **An toàn kiểu (ADR 0007).** `LLMRuntime` dùng kiểu cụ thể
   (`llm: LLMBackend | None`, `llm_lock: LockLike`) thay cho `Any`, nên cả lớp
   agent được type-check tĩnh. `LLMBackend` thuộc `ai_assistant.ports`;
@@ -521,8 +521,7 @@ Graph chỉ dùng ba tool bên ngoài là `web_search`, `rag_search` và
 * **Cứng hoá transport.** ADR 0048/0051 — peer loopback + allow-list `Origin` +
   bearer **bắt buộc** trên mọi bề mặt đặc quyền. A2A inbound dùng
   `AI_A2A_TOKEN` (single-tenant) hoặc `AI_A2A_TENANTS`; discovery/dispatch
-  outbound dùng `AI_A2A_OUTBOUND_TOKEN` (fallback tường minh sang token
-  single-tenant). Outbound mặc định bắt buộc HTTPS; HTTP chỉ được phép khi
+  outbound chỉ dùng `AI_A2A_OUTBOUND_TOKEN`. Outbound mặc định bắt buộc HTTPS. HTTP chỉ được phép khi
   development đặt rõ `AI_A2A_ALLOW_INSECURE_HTTP=1`. Thiếu credential hoặc
   transport an toàn thì adapter từ chối trước khi chạm mạng.
   ADR 0009 — phê duyệt là capability dùng một lần, gắn với đúng
@@ -532,13 +531,21 @@ Graph chỉ dùng ba tool bên ngoài là `web_search`, `rag_search` và
 * **Mã hoá at-rest cho state cục bộ** (ADR 0027, ADR 0037). Prompt, đối số tool, kết quả
   model và event log không còn nằm plaintext trên đĩa. Key được **tiêm** từ
   composition root (không có global), đọc thiếu/sai key thì **fail closed**,
-  và row plaintext cũ được seal đúng **một lần** nhờ `PRAGMA user_version = 3`.
+  dữ liệu cũ chỉ được chuyển ngoại tuyến bằng công cụ bảo trì.
   Từ ADR 0037, state còn được **ràng buộc theo dòng**: AAD mang id của dòng
   (`task.v2:<id>:<field>`) nên một giá trị không chép sang dòng khác được, và
   mỗi dòng mang một **identity bundle đã seal** (`owner`, `classification`,
   `status`) nên các cột quyết định *ai được đọc dòng này* không còn là
   plaintext có thể sửa. File đã seal bằng định dạng cũ được từ chối mở và
   người vận hành chạy một lần `scripts/migrate_state_row_binding.py`.
+  Dịch vụ đọc `AIAssistant/Cache/tasks.sqlite` và
+  `AIAssistant/pending_agent_actions.json` trong thư mục dữ liệu. Chạy
+  `python scripts/upgrade_state.py --help` khi chuẩn bị chuyển đổi.
+  Trên Windows, khóa mặc định phải được bảo vệ bằng DPAPI trước khi khởi động.
+* **Hợp đồng desktop v4** chỉ công bố `application_action`. Các hành động dùng
+  ID chính xác từ `Config/agent_action_manifest.json`. Tên đã bỏ không được
+  dùng lại trong plugin. ID plugin tích hợp là `builtin.tools`. Mỗi tác vụ
+  chờ phải có chủ sở hữu đã xác minh trước khi tiếp tục.
 * **Cache RAG dùng chung key đó** (ADR 0028). `Cache/chunks.pkl` là **bản sao
   thứ hai của corpus tài liệu** (kèm ảnh base64) — nên nó được seal như mọi
   thứ khác, **một key cho tất cả**. HMAC cũ bị bỏ (GCM đã tự xác thực), index
@@ -558,7 +565,7 @@ Graph chỉ dùng ba tool bên ngoài là `web_search`, `rag_search` và
 | Chat (tương thích OpenAI) | `/v1/models`, `/v1/chat/completions` (JSON hoặc SSE khi `stream=true`) |
 | Agent | `/v1/agent/execute` (JSON hoặc SSE), `/v1/agent/cancel`, `/v1/agent/approve`, `/v1/agent/ui-action-result` |
 | Admin | `/admin/release-vram`, `/admin/reload-model`, `/admin/reload-rag`, `/admin/reload-agent`, `/admin/shutdown` |
-| A2A | `/.well-known/agent.json`, `/message:send`, `/tasks/*` (`:cancel`, `:resume`, `:subscribe`), `/a2a/tasks/*` (tương thích) |
+| A2A | `/.well-known/agent.json`, `/message:send`, `/tasks/*` (`:cancel`, `:resume`, `:subscribe`), `/a2a` (JSON-RPC với `message/send`, `tasks/get`, `tasks/list`, `tasks/cancel`, `tasks/resume`) |
 | MCP | `/mcp` (chỉ mount khi bật **và** có `AI_MCP_TOKEN`) |
 
 **A2A.** Bề mặt chính là `POST /message:send`, `GET /tasks/{id}`, `GET /tasks`,
@@ -761,8 +768,8 @@ lint (`E/W/F/I/BLE/S/RUF/C90/N/TRY`, complexity ≤ 15), thiết lập mypy stri
 sàn coverage theo branch (`fail_under = 100`), nên lần chạy cục bộ và CI đo cùng
 một thứ. Các chỉ tiêu của bản triển khai được ghi trong
 `Docs/SCORECARD.md` (ADR 0032). Mục tiêu **100.00%** statement *và*
-branch toàn package (14 590 statement / 4 078 branch, 2 762 test);
-ngưỡng mutation yêu cầu **811/811** killed, 0 survived, 0 stale trong sandbox
+branch toàn package (14 395 statement / 4 026 branch, 2 744 test);
+ngưỡng mutation yêu cầu **818/818** killed, 0 survived, 0 stale trong sandbox
 biệt lập của ADR 0056/0058/0059/0060/0061/0062/0063/0064/0065/0066/0067/0068.
 Số mutant tối thiểu cũng là một cổng
 (`MIN_MUTANTS`): xoá một mutant là một quyết định, và cổng biến nó thành
@@ -938,7 +945,7 @@ accuracy tổng 0.9, accuracy từng slice 0.75 và freshness 0.9. Lần đo
 | `README.md` (file này) | Điểm vào duy nhất: layout, kiến trúc, API, cài đặt, kiểm thử |
 | `Docs/SCORECARD.md` | Các metric đo được (coverage, mutation, lint, type, eval) — **đã theo git** từ ADR 0032 |
 | [`Docs/RUNBOOK.md`](Docs/RUNBOOK.md) | Vận hành production: SLO, cảnh báo, quota, checkpoint, luân chuyển pin model |
-| [`Docs/adr/`](Docs/adr/) | 68 Architecture Decision Record (0001–0068) |
+| [`Docs/adr/`](Docs/adr/) | 69 Architecture Decision Record (0001–0069) |
 | [`Docs/archive/`](Docs/archive/) | Tài liệu đã hạ cấp, giữ lại để tham chiếu lịch sử |
 
 > `Docs/` chỉ chứa `adr/`, `archive/`, `RUNBOOK.md` và `SCORECARD.md`. Các bản
@@ -1014,7 +1021,8 @@ Các quyết định trọng yếu, theo thứ tự:
 [0065](Docs/adr/0065-telegram-notifications-and-lifecycle-alerts.md) thông báo lifecycle và cảnh báo sự cố qua Telegram Bot API, best-effort, không lộ token,
 [0066](Docs/adr/0066-telegram-two-way-chat.md) chat Telegram hai chiều: long-poll `getUpdates` có allowlist chat, chạy qua Agent và trả lời chia đoạn an toàn,
 [0067](Docs/adr/0067-slack-notifications-and-alerts.md) thông báo lifecycle và cảnh báo sự cố qua Slack Web API, thoát ký tự điều khiển, fan-out đa kênh với `CompositeNotifier`,
-[0068](Docs/adr/0068-slack-two-way-chat.md) chat Slack hai chiều qua Socket Mode (TLS WebSocket chỉ dùng stdlib), allowlist kênh, khử trùng lặp và trả lời chia đoạn an toàn.
+[0068](Docs/adr/0068-slack-two-way-chat.md) chat Slack hai chiều qua Socket Mode (TLS WebSocket chỉ dùng stdlib), allowlist kênh, khử trùng lặp và trả lời chia đoạn an toàn,
+[0069](Docs/adr/0069-a2a-single-contract.md) thống nhất giao thức A2A và bỏ lớp xuất lại.
 
 Cài đặt trong lúc phát triển: `pip install -e AIAssistant`. Cấu hình triển khai
 nằm trong `config/*.toml`; các ADR ràng buộc nằm trong `Docs/adr/`.

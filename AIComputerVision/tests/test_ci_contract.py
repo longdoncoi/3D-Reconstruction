@@ -179,7 +179,7 @@ class RealDependencyCheckTests(unittest.TestCase):
         skip_line = next(
             line
             for line in text.splitlines()
-            if "TrainModel.py" in line and "--skip-unchanged" in line
+            if "python -m AIComputerVision.cvtrain.cli" in line and "--skip-unchanged" in line
         )
         self.assertNotIn(
             "--device",

@@ -80,7 +80,7 @@ def _events(records: list[logging.LogRecord]) -> list[dict[str, Any]]:
 class DefaultSinkTests(unittest.TestCase):
     def _build(self, entries: list[ToolDefinition]) -> PlatformContainer:
         container = build_container(
-            Path(self._directory), list(entries), {},
+            Path(self._directory), entries,
             task_executor=lambda task: {},
         )
         self.addCleanup(container.tasks._store.close)
@@ -163,7 +163,7 @@ class InjectedSinkTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             container = build_container(
-                Path(directory), [_read_tool()], {},
+                Path(directory), [_read_tool()],
                 task_executor=lambda task: {},
                 tool_event_sink=collect,
             )
@@ -181,7 +181,7 @@ class RecoveryObserverWiringTests(unittest.TestCase):
     def test_the_default_coordinator_observes_recovery(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             container = build_container(
-                Path(directory), [_read_tool()], {}, task_executor=lambda task: {},
+                Path(directory), [_read_tool()], task_executor=lambda task: {},
             )
             try:
                 self.assertIs(container.coordinator._recovery_observer, record_recovery)
@@ -192,7 +192,7 @@ class RecoveryObserverWiringTests(unittest.TestCase):
         injected = TaskCoordinator()
         with tempfile.TemporaryDirectory() as directory:
             container = build_container(
-                Path(directory), [_read_tool()], {}, task_executor=lambda task: {},
+                Path(directory), [_read_tool()], task_executor=lambda task: {},
                 coordinator=injected,
             )
             try:

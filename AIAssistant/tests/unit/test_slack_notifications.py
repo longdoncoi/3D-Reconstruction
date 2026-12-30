@@ -270,10 +270,12 @@ class SlackClientTests(unittest.TestCase):
             self.assertFalse(empty_ch.notify(_notification()))
         self.assertEqual(calls_empty, [])
 
-        from ai_assistant.adapters.slack import _NoRedirect
+        from ai_assistant.adapters.http_policy import NoRedirect
 
+        handlers = SlackClient(_settings())._open.__self__.handlers
+        handler = next(h for h in handlers if isinstance(h, NoRedirect))
         self.assertIsNone(
-            _NoRedirect().redirect_request(object(), None, 302, "Found", {}, "https://evil"),
+            handler.redirect_request(object(), None, 302, "Found", {}, "https://evil"),
         )
 
     def test_notify_sends_updates_in_place_and_releases_on_terminal(self) -> None:

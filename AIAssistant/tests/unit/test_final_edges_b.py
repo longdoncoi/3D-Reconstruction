@@ -1,7 +1,7 @@
 """Final-edge coverage, part 2: factories, loaders, routers and services.
 
 Same rule as part 1 — one test per uncovered line or arc: a missing tool
-config, the ``application_action`` backfill, a cross-drive safe path, a
+config, explicit desktop action registration, a cross-drive safe path, a
 relative diff path, the plan-indexed verified reflection, a present mmproj
 that skips its download, the domain-error HTTP translation, the vision
 release on RAG rebuild, the multi-attachment scan, sentence-snapped chunks,
@@ -62,7 +62,7 @@ class ToolFactoryTests(unittest.TestCase):
                 with self.assertRaises(ConfigurationError):
                     factory_mod.create_tool_registry()
 
-    def test_a_config_without_application_action_gets_the_backfill(self):
+    def test_a_config_without_application_action_never_injects_the_tool(self):
         import json as _json
 
         from ai_assistant.tools import factory as factory_mod
@@ -80,9 +80,9 @@ class ToolFactoryTests(unittest.TestCase):
             ):
                 registry = factory_mod.create_tool_registry()
         self.assertIsNotNone(registry.get("read_file"))
-        self.assertIsNotNone(registry.get("application_action"))
+        self.assertIsNone(registry.get("application_action"))
 
-    def test_a_config_with_application_action_needs_no_backfill(self):
+    def test_a_config_with_application_action_registers_the_tool(self):
         import json as _json
 
         from ai_assistant.tools import factory as factory_mod

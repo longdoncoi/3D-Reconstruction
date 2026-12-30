@@ -13,7 +13,6 @@ nguồn.
 
 ```text
 AIComputerVision/
-├─ TrainModel.py          # Entry point mà ứng dụng desktop gọi (composition root ở mức tiến trình)
 ├─ cvtrain/               # Toàn bộ triển khai của pipeline (package)
 │  ├─ __init__.py         # Đánh dấu package + __version__ (import-light: không kéo theo ML stack)
 │  ├─ cli.py              # Composition root: argparse, ánh xạ tham số → TrainConfig, dispatch, mã thoát
@@ -44,7 +43,7 @@ AIComputerVision/
 ```
 
 > **Lưu ý về tính chính xác:** khối Layout trên chỉ liệt kê đúng các module
-> trong `cvtrain/` + `TrainModel.py`; `tests/test_architecture.py` máy hoá điều
+> trong `cvtrain/`; `tests/test_architecture.py` máy hoá điều
 > này — nếu thêm/bớt file `.py` mà không cập nhật Layout, test sẽ đỏ. Danh sách
 > các file test được giải thích ngay dưới đây.
 
@@ -73,7 +72,6 @@ AIComputerVision/
 
 | Thành phần | Nội dung |
 |-----------|----------|
-| `TrainModel.py` | Entry point mà `AITrainDockWidget` của Qt gọi (`python TrainModel.py …`). Chỉ khoảng vài dòng: bật logging rồi ủy quyền cho `cvtrain.cli.main()`. |
 | `Models/` | Sản phẩm: `yolo11n.onnx`, `yolo11n-seg.onnx`, `yolo11x-tracking.onnx` (Git LFS), `manifest.json` (provenance), `Models/.cvtrain.lock` (advisory lock, git-ignored) và `Models/*.onnx.bak` (một thế hệ khôi phục, git-ignored). |
 | `runs/` | Log huấn luyện mà Ultralytics ghi ra (git-ignored). `--runs-dir` di chuyển nó; `--prune-runs` dọn run cũ (xem mục *Dọn run cũ*). |
 | `Docs/adr/` | 16 ADR: 0001 đồ thị phụ thuộc một chiều + composition root; 0002 protocol `TrainingBackend`; 0003 manifest provenance + `--skip-unchanged` fail-closed; 0004 advisory lock, publish nguyên tử, quality gate; 0005 lỗi lưu trữ có kiểu, sở hữu lock, tiến trình đơn điệu; 0006 dependency có điều kiện, input fail-closed, heartbeat lock; 0007 mọi claim phải được *pin* bằng test/mutant hoặc bị xóa (+ sửa đổi 2026-10-21); 0008 đóng nợ đo được: provenance theo digest, `--resume`, fingerprint có tiến độ, preflight chứng minh import được; 0009 device được phân giải *trước* khi train (`auto` là yêu cầu, `device_resolved` là sự thật); 0010 retention là *chính sách* (`--prune-runs`), không phải tai nạn; 0011 quy tắc fail-closed ở cả hai phía, provenance ghi số epoch framework thực sự chạy, và mutation set phủ hết mọi claim; 0012 chuỗi công cụ có hash, cổng chạy trên cả hai nền tảng, và `--resume` là hợp đồng hai tầng; 0013 `--resume` là một continuation phải chứng minh được, manifest ghi run đã xảy ra (budget + completed + resume_from), và liveness là lease có chủ (host + PID); 0014 lease đổi chủ khi resume, `onnxslim` là provenance, preflight import toàn bộ stack, "tuổi không rõ" được giữ, và stack thật chạy trên Windows; 0015 yêu cầu và sự thật có nhà riêng (sự thật không bao giờ được ghi/so dưới tên yêu cầu; `device_resolved` vẫn được so như fact), `export_args` thuộc danh tính artifact, `--batch -1` không bao giờ skip, và lần chạy lại default-device có kiểm chứng skip với framework thật trong nightly; 0016 device fact viết theo cách của framework, multi-GPU không bị thu về GPU chính, và mọi CUDA index được kiểm tra trước khi hỏi. |
@@ -81,7 +79,7 @@ AIComputerVision/
 | `scripts/mutation_check.py` | Đảo chiều từng quyết định trọng yếu một lần và bắt suite phải đỏ (ADR 0007). Danh sách mutant *là* hợp đồng: một guard không có mutant là một guard chưa ai ghim. `--files` chạy một *tập con* (job Windows chỉ quét lại các quyết định phụ thuộc nền tảng) nhưng **không** hạ được floor. |
 | `requirements.txt` | Dependency runtime đã pin: `ultralytics==8.4.41`, `PyYAML==6.0.2`, `onnx==1.21.0`, `onnxslim==0.1.91`, `onnxruntime==1.20.1` (đúng bằng `ONNXRUNTIME_VERSION` trong `CMakeLists.txt` — engine hợp đồng phải là engine mà ứng dụng ship), `tensorboard==2.15.2` (chỉ cần khi `--tensorboard`). `torch` dùng khoảng `>=2.7,<3`: bản CPU/CUDA chia sẻ cùng số version và được chọn bằng index cài đặt. |
 | `requirements-test.txt` / `requirements-test.lock` | Dependency của **cổng chất lượng**: `ruff`, `mypy`, `coverage` cùng `PyYAML`/`onnx`/`onnxruntime` mà hợp đồng export dùng. Mọi pin *chính xác*; `lock` là bản hash-pinned của file trên (lệnh sinh lại nằm ở `Docs/SCORECARD.md` §5), CI cài bằng `pip install --require-hashes` (ADR 0012). Một ruff/mypy mới có thể đổi *kết luận* của một gate mà không ai duyệt thay đổi đó — nên nó phải được pin. |
-| `pyproject.toml` | Cấu hình ruff (`E/W/F/I/BLE/S/RUF`), mypy (strict, `files = ["cvtrain", "tests", "scripts", "TrainModel.py"]`) và coverage (branch, `fail_under = 100`). Không phải package cài đặt được. |
+| `pyproject.toml` | Cấu hình ruff (`E/W/F/I/BLE/S/RUF`), mypy (strict, `files = ["cvtrain", "tests", "scripts"]`) và coverage (branch, `fail_under = 100`). Không phải package cài đặt được. |
 
 ### Giải thích từng file test trong `tests/`
 
@@ -108,7 +106,7 @@ AIComputerVision/
 Phụ thuộc trỏ về một chiều, từ tầng điều phối xuống tầng nguyên thuỷ:
 
 ```text
-TrainModel.py → cli ──► trainer ──┬─► preflight ─┬─► dataset
+cvtrain.cli ──► trainer ──┬─► preflight ─┬─► dataset
    (composition root,              ├─► manifest   └─► checks
     tiêm backend vào)              ├─► onnx_contract ─► preflight
                                    ├─► gate ─┐
@@ -226,42 +224,45 @@ bất chấp tên file.
 
 ## Sử dụng
 
+Chạy các ví dụ sau từ gốc kho mã. Hộp thoại Qt đặt thư mục làm việc
+là `AIComputerVision` và gọi `python -m cvtrain.cli --yes` kèm các cờ đã chọn.
+
 ```powershell
-# Huấn luyện các model mặc định (detection + segmentation)
-python AIComputerVision/TrainModel.py --yes
+# Huấn luyện detection và segmentation
+python -m AIComputerVision.cvtrain.cli --det --seg --yes
 
 # Chỉ huấn luyện model tracking
-python AIComputerVision/TrainModel.py --track --yes
+python -m AIComputerVision.cvtrain.cli --track --yes
 
 # Kiểm tra môi trường và in ra kế hoạch mà không huấn luyện
-python AIComputerVision/TrainModel.py --check
-python AIComputerVision/TrainModel.py --dry-run
+python -m AIComputerVision.cvtrain.cli --det --seg --check
+python -m AIComputerVision.cvtrain.cli --det --seg --dry-run
 
 # Chạy lại idempotent: chỉ huấn luyện các model ONNX không còn khớp
-python AIComputerVision/TrainModel.py --skip-unchanged --yes
+python -m AIComputerVision.cvtrain.cli --det --seg --skip-unchanged --yes
 
 # Tiếp tục run bị gián đoạn (lấy weights/last.pt mới nhất của model)
-python AIComputerVision/TrainModel.py --resume --yes
+python -m AIComputerVision.cvtrain.cli --det --seg --resume --yes
 
 # Ghi đè siêu tham số
-python AIComputerVision/TrainModel.py --det --epochs 50 --batch 8 --imgsz 640 --seed 42
+python -m AIComputerVision.cvtrain.cli --det --epochs 50 --batch 8 --imgsz 640 --seed 42
 
 # Trỏ vào dataset riêng, bật log TensorBoard và để framework nói nhiều hơn
-python AIComputerVision/TrainModel.py --data path/to/data.yaml --tensorboard --verbose --yes
+python -m AIComputerVision.cvtrain.cli --det --seg --data path/to/data.yaml --tensorboard --verbose --yes
 
 # Chỉ xuất bản model vượt qua ngưỡng chất lượng (lặp được; xem mục Quality gate)
-python AIComputerVision/TrainModel.py --yes --min-metric 'metrics/mAP50(B)=0.5' --min-metric 'metrics/mAP50-95(B)=0.3'
+python -m AIComputerVision.cvtrain.cli --det --seg --yes --min-metric 'metrics/mAP50(B)=0.5' --min-metric 'metrics/mAP50-95(B)=0.3'
 
 # Công cụ provenance
-python AIComputerVision/TrainModel.py --write-manifest
-python AIComputerVision/TrainModel.py --verify-manifest
+python -m AIComputerVision.cvtrain.cli --write-manifest
+python -m AIComputerVision.cvtrain.cli --verify-manifest
 
 # Dọn run cũ: giữ lại 1 run mới nhất cho mỗi model (xem mục Dọn run cũ)
-python AIComputerVision/TrainModel.py --prune-runs
-python AIComputerVision/TrainModel.py --prune-runs 3
+python -m AIComputerVision.cvtrain.cli --prune-runs
+python -m AIComputerVision.cvtrain.cli --prune-runs 3
 
 # In version được dập vào manifest dạng `cvtrain X.Y.Z`
-python AIComputerVision/TrainModel.py --version
+python -m AIComputerVision.cvtrain.cli --version
 ```
 
 `--skip-unchanged` nói về *việc có huấn luyện hay không*, không phải quyền
@@ -337,8 +338,8 @@ giờ huấn luyện và không bao giờ chạm vào `Models/` (artifact đã x
 provenance của nó không phải việc của lệnh này).
 
 ```powershell
-python AIComputerVision/TrainModel.py --prune-runs      # giữ 1 run mới nhất mỗi model
-python AIComputerVision/TrainModel.py --prune-runs 3    # giữ 3 run mới nhất mỗi model
+python -m AIComputerVision.cvtrain.cli --prune-runs      # giữ 1 run mới nhất mỗi model
+python -m AIComputerVision.cvtrain.cli --prune-runs 3    # giữ 3 run mới nhất mỗi model
 ```
 
 Ba quy tắc làm cho thao tác xoá này an toàn, và mỗi quy tắc đều được ghim:
@@ -371,8 +372,8 @@ chiếu sang bên kia; `tests/test_contract.py` làm đỏ CI nếu hai bên l�
 | `--seg`  | `yolo11n-seg.pt` | `yolo11n-seg.onnx`    | segmentation  |
 | `--track`| `yolo11x.pt`     | `yolo11x-tracking.onnx` | tracking detector |
 
-Khi không truyền cờ lựa chọn nào, `--det` và `--seg` được huấn luyện (hành vi
-di sản). Trọng số gốc bị thiếu sẽ được Ultralytics tải về ở lần dùng đầu.
+Khi huấn luyện, chạy thử hoặc kiểm tra, chọn ít nhất một mô hình.
+Thiếu lựa chọn trả mã 2 trước khi khởi tạo bộ huấn luyện. Trọng số gốc bị thiếu sẽ được Ultralytics tải về ở lần dùng đầu.
 
 Ngoài tên file, artifact còn phải khớp **hợp đồng tensor** mà
 `src/services/ai/AIProcessor.cpp` đọc: một input NCHW float32; detection và
@@ -391,7 +392,7 @@ tự tracking.
 
 ## Giao thức tiến trình (progress protocol)
 
-`TrainModel.py` in ra một dòng cho mỗi mốc để dock Qt có thể điều khiển progress
+`cvtrain.cli` in ra một dòng cho mỗi mốc để dock Qt có thể điều khiển progress
 bar:
 
 ```text
@@ -649,7 +650,7 @@ python scripts/mutation_check.py
 
 Ruff, mypy và coverage được cấu hình bởi `pyproject.toml` trong thư mục này: ruff chọn
 `E/W/F/I/BLE/S/RUF`, mypy chạy với bộ tuỳ chọn strict trên
-`files = ["cvtrain", "tests", "scripts", "TrainModel.py"]` (nên lệnh `python -m mypy` trần
+`files = ["cvtrain", "tests", "scripts"]` (nên lệnh `python -m mypy` trần
 đã bao phủ package), và coverage theo branch với `fail_under = 100`. `cvtrain`
 bị chặn ở **100% statement và branch coverage** — mọi dòng đều được diễn chạy,
 nên code mới phải đi kèm test của nó.

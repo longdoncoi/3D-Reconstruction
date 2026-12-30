@@ -7,7 +7,7 @@ import os
 
 from ai_assistant.config import ModelDefinition, ModelRegistry
 
-from .contracts import LLMBackend
+from ..ports import LLMBackend
 from .llama_cpp_backend import LlamaCppBackend
 
 logger = logging.getLogger("ai_assistant.llm.loader")

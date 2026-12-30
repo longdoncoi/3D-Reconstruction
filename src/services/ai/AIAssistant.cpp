@@ -1157,10 +1157,6 @@ void AIAssistant::saveAllSessions() {
 void AIAssistant::loadAllSessions() {
     m_sessions.load(m_auth ? m_auth->currentUsername() : QString(),
                     m_paths ? m_paths->configPath() : QString());
-    // Older histories stored titleIsDefault=true even after the prompt had
-    // replaced the title, so the sidebar kept rendering the placeholder.
-    // Adopt the prompt once and persist the repair.
-    if (m_sessions.adoptPromptTitles()) saveAllSessions();
 }
 
 void AIAssistant::reloadSessions() {

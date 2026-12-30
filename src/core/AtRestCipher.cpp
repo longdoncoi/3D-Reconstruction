@@ -1,4 +1,5 @@
 #include "AtRestCipher.h"
+#include "SecretVault.h"
 
 #include <QByteArray>
 #include <QDebug>
@@ -197,12 +198,20 @@ bool createKeyFile(const QString &path, const QByteArray &payload)
 }
 
 /// Read the key file and decode it.
-ATREST_NOINLINE bool readKeyFile(const QString &path, QByteArray *out)
+ATREST_NOINLINE bool readKeyFile(const QString &path, bool isExplicit, QByteArray *out)
 {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) return false;
     const QByteArray text = file.readAll();
     file.close();
+#ifdef Q_OS_WIN
+    if (!isExplicit || text.trimmed().startsWith("dpapi:v1:")) {
+        *out = SecretVault::openStorageKey(text.trimmed());
+        return out->size() == kKeyBytes;
+    }
+#else
+    Q_UNUSED(isExplicit);
+#endif
     return parseKeyLiteral(text, out);
 }
 
@@ -217,19 +226,21 @@ bool loadKey(QByteArray *out)
     const bool isExplicit = !explicitPath.isEmpty();
     const QString path = isExplicit ? explicitPath : defaultKeyFilePath();
 
-    if (QFileInfo::exists(path)) return readKeyFile(path, out);
+    if (QFileInfo::exists(path)) return readKeyFile(path, isExplicit, out);
     if (isExplicit) return false; // a configured key file must exist
 
     const QByteArray key = randomBytes(kKeyBytes);
     if (key.size() != kKeyBytes) return false;
-    // "base64:<url-safe base64>\n" — the exact layout the Python service
-    // writes, so both sides read the same key file.
-    const QByteArray payload = QByteArray("base64:")
-                               + key.toBase64(QByteArray::Base64UrlEncoding)
-                               + QByteArray("\n");
+#ifdef Q_OS_WIN
+    const QByteArray protectedKey = SecretVault::protectStorageKey(key);
+    if (protectedKey.isEmpty()) return false;
+    const QByteArray payload = protectedKey + '\n';
+#else
+    const QByteArray payload = "base64:" + key.toBase64(QByteArray::Base64UrlEncoding) + '\n';
+#endif
     if (createKeyFile(path, payload)) { *out = key; return true; }
     // Another process created the file first: its key is the one on disk.
-    return readKeyFile(path, out);
+    return readKeyFile(path, isExplicit, out);
 }
 
 /// The associated data binds the context into the AEAD.
@@ -404,12 +415,8 @@ QByteArray AtRestCipher::seal(const QByteArray &plain, const QString &context)
 
 QByteArray AtRestCipher::open(const QByteArray &sealed, const QString &context)
 {
-    if (!isSealed(sealed)) {
-        // A payload written before the envelope existed: hand it back
-        // unchanged so the old attachments keep rendering.
-        return sealed;
-    }
 #ifdef Q_OS_WIN
+    if (!isSealed(sealed)) return {};
     QByteArray keyMaterial;
     if (!loadKey(&keyMaterial)) { qWarning() << "AtRestCipher: no at-rest key is available; the payload could not be unsealed."; return {}; }
     const QByteArray body = sealed.mid(static_cast<int>(sizeof(kMarker) - 1));

@@ -19,7 +19,7 @@ from unittest import mock
 from cvtrain import manifest as manifest_mod
 from cvtrain.backend import UltralyticsBackend
 from cvtrain.cli import build_parser, config_from_args, main, parse_metric_threshold
-from cvtrain.config import DEFAULT_MODELS, DEFAULT_OPSET, MANIFEST_NAME, MODEL_REGISTRY, TrainConfig
+from cvtrain.config import DEFAULT_OPSET, MANIFEST_NAME, MODEL_REGISTRY, TrainConfig
 from cvtrain.errors import BackendUnavailableError, ExitCode, QualityGateError
 from cvtrain.fsio import LOCK_NAME, RUN_ALIVE_SECONDS
 
@@ -40,11 +40,20 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(args.models, ["det", "track"])
         self.assertTrue(args.yes)
 
-    def test_no_selection_defaults_to_det_and_seg(self) -> None:
-        args = build_parser().parse_args(["--yes"])
-        self.assertIsNone(args.models)
-        cfg = config_from_args(args)
-        self.assertEqual(cfg.models, DEFAULT_MODELS)
+    def test_selection_is_required_before_starting_a_run(self) -> None:
+        with mock.patch("cvtrain.cli.trainer.run") as run:
+            for flags in ([], ["--yes"], ["--check"], ["--dry-run"], ["--resume"]):
+                stderr = io.StringIO()
+                with self.subTest(flags=flags), contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as ctx:
+                    main(flags)
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertIn("select at least one model", stderr.getvalue())
+            run.assert_not_called()
+
+    def test_model_flags_cannot_be_abbreviated(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+            build_parser().parse_args(["--tra"])
+        self.assertEqual(ctx.exception.code, 2)
 
     def test_hyperparameters_are_mapped(self) -> None:
         args = build_parser().parse_args(
@@ -58,13 +67,13 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(cfg.device, "cpu")
 
     def test_modes_are_mapped(self) -> None:
-        args = build_parser().parse_args(["--check", "--tensorboard", "-v"])
+        args = build_parser().parse_args(["--det", "--check", "--tensorboard", "-v"])
         cfg = config_from_args(args)
         self.assertTrue(cfg.check_only)
         self.assertTrue(cfg.tensorboard)
         self.assertTrue(cfg.verbose)
 
-        dry = config_from_args(build_parser().parse_args(["--dry-run"]))
+        dry = config_from_args(build_parser().parse_args(["--det", "--dry-run"]))
         self.assertTrue(dry.dry_run)
         self.assertFalse(dry.check_only)
 
@@ -84,21 +93,21 @@ class ParserTests(unittest.TestCase):
     def test_skip_unchanged_is_opt_in(self) -> None:
         # Opt-in, because the default must keep overwriting: that is the
         # behaviour every existing caller (and the Qt dialog) relies on.
-        self.assertFalse(config_from_args(build_parser().parse_args(["--yes"])).skip_unchanged)
-        self.assertTrue(config_from_args(build_parser().parse_args(["--skip-unchanged"])).skip_unchanged)
+        self.assertFalse(config_from_args(build_parser().parse_args(["--yes", "--det"])).skip_unchanged)
+        self.assertTrue(config_from_args(build_parser().parse_args(["--det", "--skip-unchanged"])).skip_unchanged)
 
     def test_resume_is_opt_in(self) -> None:
         # Resuming continues an interrupted run; a fresh run is the
         # reproducible one, so the flag stays off unless it is asked for.
-        self.assertFalse(config_from_args(build_parser().parse_args(["--yes"])).resume)
-        self.assertTrue(config_from_args(build_parser().parse_args(["--resume"])).resume)
+        self.assertFalse(config_from_args(build_parser().parse_args(["--yes", "--det"])).resume)
+        self.assertTrue(config_from_args(build_parser().parse_args(["--det", "--resume"])).resume)
 
     def test_quality_gate_thresholds_are_mapped_and_repeatable(self) -> None:
-        args = build_parser().parse_args(["--min-metric", "metrics/mAP50(B)=0.5", "--min-metric", "mAP=0.4"])
+        args = build_parser().parse_args(["--det", "--min-metric", "metrics/mAP50(B)=0.5", "--min-metric", "mAP=0.4"])
         self.assertEqual(config_from_args(args).min_metrics, (("metrics/mAP50(B)", 0.5), ("mAP", 0.4)))
 
     def test_the_quality_gate_is_opt_in(self) -> None:
-        self.assertEqual(config_from_args(build_parser().parse_args(["--yes"])).min_metrics, ())
+        self.assertEqual(config_from_args(build_parser().parse_args(["--yes", "--det"])).min_metrics, ())
 
     def test_a_threshold_without_an_equals_sign_is_a_usage_error(self) -> None:
         # argparse exits 2 on a bad option, which the desktop app surfaces as a
@@ -119,13 +128,13 @@ class ParserTests(unittest.TestCase):
     def test_weights_dir_is_mapped(self) -> None:
         # Inputs move like outputs: the checkpoints a run starts from are
         # overridable the same way the export directory is.
-        args = build_parser().parse_args(["--weights-dir", "C:/ckpts"])
+        args = build_parser().parse_args(["--det", "--weights-dir", "C:/ckpts"])
         self.assertEqual(config_from_args(args).weights_dir, Path("C:/ckpts"))
 
     def test_the_opset_default_comes_from_the_config_module(self) -> None:
         # A literal here would let the parser and TrainConfig disagree the
         # moment either one changes; both must read the same constant.
-        self.assertEqual(build_parser().parse_args(["--yes"]).opset, DEFAULT_OPSET)
+        self.assertEqual(build_parser().parse_args(["--yes", "--det"]).opset, DEFAULT_OPSET)
 
 
 class MetricThresholdSyntaxTests(unittest.TestCase):
@@ -184,7 +193,7 @@ class _CliTestCase(unittest.TestCase):
 class ExitCodeTests(_CliTestCase):
     def test_success_returns_zero(self) -> None:
         with mock.patch("cvtrain.cli.trainer.run", return_value=0):
-            self.assertEqual(main(["--yes"]), ExitCode.OK)
+            self.assertEqual(main(["--yes", "--det"]), ExitCode.OK)
 
     def test_cvtrain_error_returns_its_code_without_a_traceback(self) -> None:
         # A backend that cannot be imported is an environment failure: one
@@ -192,7 +201,7 @@ class ExitCodeTests(_CliTestCase):
         # would have reported had it caught the problem first.
         with mock.patch("cvtrain.cli.trainer.run", side_effect=BackendUnavailableError("ultralytics missing")):
             with mock.patch("cvtrain.cli.LOG") as fake_log:
-                code = main(["--yes"])
+                code = main(["--yes", "--det"])
 
         self.assertEqual(code, ExitCode.PREFLIGHT)
         fake_log.error.assert_called_once()
@@ -202,7 +211,7 @@ class ExitCodeTests(_CliTestCase):
     def test_unexpected_failure_keeps_the_traceback(self) -> None:
         with mock.patch("cvtrain.cli.trainer.run", side_effect=RuntimeError("boom")):
             with mock.patch("cvtrain.cli.LOG") as fake_log:
-                code = main(["--yes"])
+                code = main(["--yes", "--det"])
 
         self.assertEqual(code, ExitCode.FAILURE)
         fake_log.exception.assert_called_once()
@@ -211,7 +220,7 @@ class ExitCodeTests(_CliTestCase):
         # The Qt dock reports the raw number to the user, and 130 is the
         # conventional "terminated by SIGINT" status.
         with mock.patch("cvtrain.cli.trainer.run", side_effect=KeyboardInterrupt):
-            self.assertEqual(main(["--yes"]), ExitCode.ABORTED)
+            self.assertEqual(main(["--yes", "--det"]), ExitCode.ABORTED)
 
     def test_a_failed_quality_gate_maps_to_its_own_code(self) -> None:
         # 3, not 1 and not 2: the run did what it was asked, and the artifact is
@@ -219,7 +228,7 @@ class ExitCodeTests(_CliTestCase):
         # a different instruction than "fix your environment".
         with mock.patch("cvtrain.cli.trainer.run", side_effect=QualityGateError("mAP too low")):
             with mock.patch("cvtrain.cli.LOG") as fake_log:
-                code = main(["--yes"])
+                code = main(["--yes", "--det"])
 
         self.assertEqual(code, ExitCode.QUALITY)
         fake_log.error.assert_called_once()
@@ -232,7 +241,7 @@ class CompositionRootTests(_CliTestCase):
 
     def test_main_injects_a_concrete_backend_into_the_orchestrator(self) -> None:
         with mock.patch("cvtrain.cli.trainer.run", return_value=0) as fake_run:
-            main(["--yes"])
+            main(["--yes", "--det"])
 
         fake_run.assert_called_once()
         cfg = fake_run.call_args.args[0]

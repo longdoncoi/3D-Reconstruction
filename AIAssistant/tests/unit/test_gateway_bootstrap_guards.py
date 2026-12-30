@@ -140,7 +140,7 @@ class BuildContainerTests(unittest.TestCase):
         """A nameless entry resolves to no spec; the loop moves on."""
         with tempfile.TemporaryDirectory() as directory:
             settings = SimpleNamespace(
-                allowed_plugins=frozenset({"builtin.legacy-tools"}),
+                allowed_plugins=frozenset({"builtin.tools"}),
                 data_dir=Path(directory),
                 agent_capabilities=frozenset({"chat"}),
                 max_concurrent_tasks=2,
@@ -151,7 +151,7 @@ class BuildContainerTests(unittest.TestCase):
                 return_value=settings,
             ):
                 container = build_container(
-                    Path(directory), [nameless], {},
+                    Path(directory), [nameless],
                     task_executor=lambda task: {},
                     coordinator=TaskCoordinator(),
                 )
@@ -174,7 +174,6 @@ class BootstrapContainerTests(unittest.TestCase):
             container = build_container(
                 Path(tmpdir),
                 [],
-                {},
                 MagicMock(),
             )
             self.assertIsInstance(container, PlatformContainer)
@@ -191,7 +190,6 @@ class BootstrapContainerTests(unittest.TestCase):
             container = build_container(
                 Path(tmpdir),
                 [],
-                {},
                 MagicMock(),
                 storage_cipher=cipher,
             )
@@ -201,46 +199,26 @@ class BootstrapContainerTests(unittest.TestCase):
             finally:
                 container.tasks.close()
 
-    def test_build_container_with_legacy_tools(self) -> None:
-        """build_container handles legacy tool dicts."""
+    def test_build_container_rejects_retired_tools(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            legacy_tools = [
-                {
-                    "name": "test_tool",
-                    "description": "A test tool",
-                    "policy": "read_only",
-                    "schema": {"type": "object"},
-                }
-            ]
-            container = build_container(
-                Path(tmpdir),
-                legacy_tools,
-                {"test_tool": lambda params: {"success": True}},
-                MagicMock(),
-            )
-            self.assertIsInstance(container, PlatformContainer)
+            retired = ToolDefinition(name="app_action_viewer", description="retired", parameters={},
+                                     handler=lambda params: {"success": True})
+            with self.assertRaisesRegex(ValueError, "Reserved tool name"):
+                build_container(Path(tmpdir), [retired], MagicMock())
 
-    def test_build_container_registers_the_canonical_tool_not_the_alias(self) -> None:
+    def test_build_container_registers_handlers_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            tools = [
-                ToolDefinition(name="application_action", description="canonical", parameters={}),
-                ToolDefinition(name="app_action_viewer", description="alias", parameters={}),
-            ]
-            def executor(params):
-                return {"success": True}
-
-            container = build_container(
-                Path(tmpdir), tools,
-                {tool.name: executor for tool in tools}, MagicMock(),
-            )
+            desktop = ToolDefinition(name="application_action", description="desktop", parameters={},
+                                     policy="desktop_ack", handler=lambda params: {"success": True})
+            missing = ToolDefinition(name="disabled", description="no handler", parameters={})
+            container = build_container(Path(tmpdir), [desktop, missing], MagicMock())
             try:
-                names = {spec.name for spec in container.plugins.specs()}
-                self.assertIn("application_action", names)
-                self.assertNotIn("app_action_viewer", names)
+                self.assertIs(container.plugins.tool("application_action").executor, desktop.handler)
+                self.assertIsNone(container.plugins.tool("disabled"))
             finally:
                 container.tasks.close()
 
-    def test_build_container_migrates_legacy_task_db_and_sidecars(self) -> None:
+    def test_build_container_leaves_noncanonical_db_and_sidecars_untouched(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             legacy_db = root / "tasks.sqlite"
@@ -257,63 +235,13 @@ class BootstrapContainerTests(unittest.TestCase):
                 "ai_assistant.bootstrap.container.ArchitectureSettings.load",
                 return_value=settings,
             ):
-                container = build_container(root, [], {}, MagicMock())
-            try:
-                self.assertFalse(legacy_db.exists())
-                self.assertFalse((root / "tasks.sqlite-wal").exists())
-                self.assertFalse((root / "tasks.sqlite-shm").exists())
-                self.assertTrue((root / "Cache" / "tasks.sqlite").exists())
-                self.assertEqual(container.tasks._store._path, root / "Cache" / "tasks.sqlite")
-            finally:
-                container.tasks.close()
-
-            # Also cover the case where legacy tasks.sqlite has no WAL/SHM sidecars.
-            with tempfile.TemporaryDirectory() as plain_dir:
-                plain_root = Path(plain_dir)
-                plain_legacy = plain_root / "tasks.sqlite"
-                plain_legacy.write_bytes(b"")
-                plain_settings = SimpleNamespace(
-                    allowed_plugins=frozenset(),
-                    data_dir=plain_root,
-                    agent_capabilities=frozenset({"chat"}),
-                    max_concurrent_tasks=2,
-                )
-                with patch(
-                    "ai_assistant.bootstrap.container.ArchitectureSettings.load",
-                    return_value=plain_settings,
-                ):
-                    plain_container = build_container(plain_root, [], {}, MagicMock())
-                try:
-                    self.assertFalse(plain_legacy.exists())
-                    self.assertEqual(
-                        plain_container.tasks._store._path,
-                        plain_root / "Cache" / "tasks.sqlite",
-                    )
-                finally:
-                    plain_container.tasks.close()
-
-    def test_build_container_keeps_legacy_task_db_when_move_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            legacy_db = root / "tasks.sqlite"
-            legacy_db.write_bytes(b"")
-            settings = SimpleNamespace(
-                allowed_plugins=frozenset(),
-                data_dir=root,
-                agent_capabilities=frozenset({"chat"}),
-                max_concurrent_tasks=2,
-            )
-            with (
-                patch(
-                    "ai_assistant.bootstrap.container.ArchitectureSettings.load",
-                    return_value=settings,
-                ),
-                patch("shutil.move", side_effect=OSError("locked")),
-            ):
-                container = build_container(root, [], {}, MagicMock())
+                container = build_container(root, [], MagicMock())
             try:
                 self.assertTrue(legacy_db.exists())
-                self.assertEqual(container.tasks._store._path, legacy_db)
+                self.assertTrue((root / "tasks.sqlite-wal").exists())
+                self.assertTrue((root / "tasks.sqlite-shm").exists())
+                self.assertTrue((root / "Cache" / "tasks.sqlite").exists())
+                self.assertEqual(container.tasks._store._path, root / "Cache" / "tasks.sqlite")
             finally:
                 container.tasks.close()
 

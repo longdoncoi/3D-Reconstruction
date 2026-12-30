@@ -12,7 +12,7 @@ public:
 
     // Ownership convention (trusted first-party plugins — NOT a security
     // boundary). Signals that mirror AppCore state (image list/index,
-    // auto-navigation, language, scene) are emitted by the service that owns
+    // auto-navigation, language) are emitted by the service that owns
     // that state; feature signals (user, reconstruction, AI, agent actions)
     // are emitted by the feature plugin that owns the feature, and every other
     // plugin only subscribes. `stateChanged` is the generic "settings/state
@@ -22,7 +22,6 @@ public:
     // and CheckAgentActions enforces the same one-owner rule for actions.
 
 signals:
-    // --- Existing signals (backward-compatible) ---
     // Data/State signals
     void stateChanged();
     void imageIndexChanged(int index, int total);
@@ -46,13 +45,6 @@ signals:
     // avoids coupling the assistant plugin to every optional feature plugin.
     void agentUiActionRequested(const QString &action, const QVariantMap &parameters);
     void agentUiActionCompleted(const QString &requestId, bool success, const QVariantMap &result);
-
-    // --- Scene events ---
-    void sceneContentChanged();
-    void sceneRendered();
-
-    // --- App events ---
-    void themeChanged(const QString &themeName);
 };
 
 #endif // SIGNALBUS_H

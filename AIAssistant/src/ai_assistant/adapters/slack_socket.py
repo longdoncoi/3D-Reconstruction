@@ -24,8 +24,9 @@ from collections import deque
 from collections.abc import Callable
 from typing import Any, Protocol
 from urllib.parse import urlparse
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request, build_opener
 
+from ai_assistant.adapters.http_policy import NoRedirect
 from ai_assistant.domain.slack import SlackMessage, parse_slack_envelope
 from ai_assistant.ports import SlackMessageHandler
 from ai_assistant.settings import SlackSettings
@@ -46,15 +47,6 @@ _OPCODE_TEXT = 0x1
 _OPCODE_CLOSE = 0x8
 _OPCODE_PING = 0x9
 _OPCODE_PONG = 0xA
-
-
-class _NoRedirect(HTTPRedirectHandler):
-    """Never forward the app-level bearer token to a redirect target."""
-
-    def redirect_request(
-        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str,
-    ) -> None:
-        return None
 
 
 def _redact(text: str, secret: str) -> str:
@@ -250,7 +242,7 @@ def open_socket_mode_url(
     if not settings.socket_mode_configured:
         logger.info("Slack Socket Mode skipped: not configured")
         return None
-    opener = open_request or build_opener(_NoRedirect()).open
+    opener = open_request or build_opener(NoRedirect()).open
     token = settings.app_token
     request = Request(
         SLACK_CONNECTIONS_OPEN_URL,

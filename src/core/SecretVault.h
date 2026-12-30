@@ -1,6 +1,7 @@
 #ifndef SECRETVAULT_H
 #define SECRETVAULT_H
 
+#include <QByteArray>
 #include <QString>
 #include "Global.h"
 
@@ -13,8 +14,7 @@
  *   "plain:<value>"  — explicitly unencrypted fallback, only produced on a
  *                      platform that has NO OS backend. The marker makes the
  *                      downgrade visible to every reader.
- *   anything else    — legacy pre-vault plaintext; decrypt() returns it as-is
- *                      so readers transparently migrate old Config.ini files.
+ *   Values without a recognised marker are rejected.
  *
  * **Fail-closed contract.** On a platform that HAS an OS backend, a failing
  * protection call must never degrade into a plaintext write: encrypt() then
@@ -34,7 +34,7 @@ public:
         Empty,          ///< no value stored
         Protected,      ///< "enc1:…" — OS-protected blob
         PlaintextMarked, ///< "plain:…" — explicitly unprotected (no OS backend)
-        LegacyPlaintext  ///< no marker — pre-vault value
+        Invalid          ///< unsupported format
     };
 
     /// Protect a value for storage. Returns a self-describing string.
@@ -45,17 +45,15 @@ public:
     /// backend the value is returned marked as "plain:".
     static QString encrypt(const QString &plainValue);
 
-    /// Recover the original value from anything encrypt() produced, or a
-    /// legacy plaintext value.
+    /// Return an empty string if the value cannot be opened.
     static QString decrypt(const QString &storedValue);
-
-    /// Classify a stored value, so a caller can tell a protected blob from an
-    /// explicitly unprotected one and from a legacy plaintext value.
     static Protection protectionOf(const QString &storedValue);
 
-    /// True when @p storedValue is not OS-protected (plaintext-marked or
-    /// legacy plaintext).
-    static bool isUnprotected(const QString &storedValue);
+#ifdef Q_OS_WIN
+    /// Shared with the Python service's per-user DPAPI key file.
+    static QByteArray protectStorageKey(const QByteArray &key);
+    static QByteArray openStorageKey(const QByteArray &envelope);
+#endif
 
     /// The value to persist when the OS protection call failed.
     ///

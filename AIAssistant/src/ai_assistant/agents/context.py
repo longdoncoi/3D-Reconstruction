@@ -26,7 +26,7 @@ from typing import Any
 
 from ..application.coordination import TaskCoordinator
 from ..application.memory import MemoryService
-from ..domain.errors import ModelNotLoadedError
+from ..domain.errors import AuthorizationError, ModelNotLoadedError
 from ..domain.parallel import PARALLEL_MAX_DEFAULT
 from ..llm.defaults import CHARS_PER_TOKEN, LLM_N_CTX
 from ..llm.inference import backend_mode, openai_compatible_completion
@@ -417,6 +417,16 @@ class ContextService:
     @property
     def task_coordinator(self) -> TaskCoordinator:
         return self._ctx.task_coordinator
+
+    def _take_pending(self, key: str) -> dict[str, Any] | None:
+        """Called under pending_lock. Unowned records must stay parked for review."""
+        entry = self._ctx.pending_actions.get(key)
+        if entry is not None:
+            owner = entry.get("owner")
+            if not isinstance(owner, str) or not owner.strip():
+                message = "Pending action has no verified owner"
+                raise AuthorizationError(message)
+        return self._ctx.pending_actions.pop(key, None)
 
     def _save_pending(self) -> None:
         self._ctx.save_pending()

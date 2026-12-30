@@ -6,6 +6,7 @@
 #include <QTemporaryDir>
 
 #include "AtRestCipher.h"
+#include "SecretVault.h"
 
 /**
  * @brief Contract tests for the at-rest cipher (src/core/AtRestCipher.cpp).
@@ -36,13 +37,14 @@ private slots:
     void cleanupTestCase();
 
     void generatedKeyFileIsCreatedAndReused();
+    void unprotectedDefaultKeyRequiresOfflineUpgrade();
     void sealProducesTheDocumentedEnvelope();
     void sealAndOpenRoundTrip();
     void twoSealsUseDifferentNonces();
     void wrongContextIsRejected();
     void tamperedCiphertextIsRejected();
     void truncatedEnvelopeIsRejected();
-    void nonSealedPayloadPassesThrough();
+    void nonSealedPayloadIsRejectedOnWindows();
     void keyFromEnvironmentIsAccepted();
     void malformedEnvironmentKeyFailsClosed();
     void keyFromEnvironmentFileIsAccepted();
@@ -109,12 +111,13 @@ void TestAtRestCipher::generatedKeyFileIsCreatedAndReused()
     QVERIFY(keyFile.open(QIODevice::ReadOnly));
     const QByteArray keyText = keyFile.readAll();
     keyFile.close();
-    // "base64:<url-safe base64>\n" — the exact layout the Python service
-    // writes, so both sides read the same key file.
-    QVERIFY(keyText.startsWith("base64:"));
-    QVERIFY(keyText.endsWith("\n"));
-    const QByteArray encoded = keyText.mid(7, keyText.size() - 8);
-    QCOMPARE(QByteArray::fromBase64(encoded, QByteArray::Base64UrlEncoding).size(), 32);
+#ifdef Q_OS_WIN
+    QVERIFY(keyText.startsWith("dpapi:v1:"));
+    QCOMPARE(SecretVault::openStorageKey(keyText.trimmed()).size(), 32);
+    QVERIFY(SecretVault::openStorageKey("dpapi:v1:AAAA").isEmpty());
+    QVERIFY(SecretVault::openStorageKey("base64:AAAA").isEmpty());
+    QVERIFY(SecretVault::protectStorageKey("short").isEmpty());
+#endif
 
     // The key is reused, never regenerated: the envelope sealed above still
     // opens after another seal.
@@ -125,6 +128,32 @@ void TestAtRestCipher::generatedKeyFileIsCreatedAndReused()
              QByteArray("payload"));
     QCOMPARE(AtRestCipher::open(second, QString::fromLatin1(kAttachmentContext)),
              QByteArray("payload"));
+}
+
+void TestAtRestCipher::unprotectedDefaultKeyRequiresOfflineUpgrade()
+{
+#ifdef Q_OS_WIN
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    qputenv("LOCALAPPDATA", temp.path().toLocal8Bit());
+    const QString path = temp.filePath("3d-reconstruction/ai_assistant.key");
+    SecretVault::setProtectionFailureForTesting(true);
+    const auto failed = AtRestCipher::seal("one", "chat.attachment");
+    SecretVault::setProtectionFailureForTesting(false);
+    QVERIFY(failed.isEmpty());
+    QVERIFY(!QFile::exists(path));
+    QVERIFY(QDir().mkpath(temp.filePath("3d-reconstruction")));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const QByteArray raw = "base64:" + testKey('x').toBase64();
+    QCOMPARE(file.write(raw), raw.size());
+    file.close();
+    const auto denied = AtRestCipher::seal("two", "chat.attachment");
+    qputenv("LOCALAPPDATA", m_home.path().toLocal8Bit());
+    QVERIFY(denied.isEmpty());
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), raw);
+#endif
 }
 
 void TestAtRestCipher::sealProducesTheDocumentedEnvelope()
@@ -191,12 +220,12 @@ void TestAtRestCipher::truncatedEnvelopeIsRejected()
     QVERIFY(AtRestCipher::open(envelope, QString::fromLatin1(kAttachmentContext)).isEmpty());
 }
 
-void TestAtRestCipher::nonSealedPayloadPassesThrough()
+void TestAtRestCipher::nonSealedPayloadIsRejectedOnWindows()
 {
-    // An attachment written before the envelope existed stays readable.
     const QByteArray legacy("legacy plaintext attachment");
     QVERIFY(!AtRestCipher::isSealed(legacy));
-    QCOMPARE(AtRestCipher::open(legacy, QString::fromLatin1(kAttachmentContext)), legacy);
+    const auto value = AtRestCipher::open(legacy, QString::fromLatin1(kAttachmentContext));
+    QCOMPARE(value, AtRestCipher::hasAeadBackend() ? QByteArray{} : legacy);
 }
 
 void TestAtRestCipher::keyFromEnvironmentIsAccepted()

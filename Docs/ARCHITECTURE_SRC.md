@@ -16,7 +16,7 @@
 | 1 | Ranh giới kiến trúc | `cmake -DSOURCE_DIR=<repo> -P tests/CheckArchitectureBoundaries.cmake` | 16 nhóm luật: plugin↔service, service↔app, confinement của singleton, khớp heavy/light PCH, `src/utils` không heavy SDK, teardown có biên (không `waitForFinished()` trần), event filter phải gỡ được, không dò cửa sổ shell, blocking I/O không qua pool không sở hữu, include path của plugin không chứa `src/core`, **mỗi lời gọi inference phải đi qua exception guard**, plugin không ghi vào `ServiceRegistry`, `IAIService` không phơi loader đồng bộ, **bề mặt công khai không include header nội bộ**, **`src/core` không phụ thuộc ngược lên services/app/modules** |
 | 2 | Bộ test | `ctest --test-dir build -C Release --output-on-failure` | Hành vi quan sát được của toàn bộ hợp đồng đã test (51 CTest entry: 44 executable + 7 CMake-script test) |
 | 3 | Coverage gate | `python tests/coverage_gate.py` | Mọi TU đo được có floor riêng; không TU nào "thoát" khỏi phép đo; **floor không được hạ** dưới baseline đã commit; floor là **giá trị nhỏ hơn** trong hai môi trường tham chiếu (local VS 17.12/Qt 6.9.3 và CI VS 18/Qt 6.5.3) vì PDB gán số dòng thực thi khác nhau cho cùng một file nguồn |
-| 4 | Mutation check | `python tests/mutation_check.py` | Mọi quyết định bảo vệ (guard) đã được *ghim*: đảo quyết định → test phải đỏ (115 mutant) |
+| 4 | Mutation check | `python tests/mutation_check.py` | Mọi quyết định bảo vệ (guard) đã được *ghim*: đảo quyết định → test phải đỏ (124 mutant) |
 
 **Tiền kiểm của gate 4 (đóng 2026-10-22).** Gate 4 từng **chết âm thầm**: một mutant trỏ vào `src/core/ServiceRegistry.h` sau khi file đã chuyển sang `src/include/`, nên script abort bằng `FileNotFoundError` *sau* khi pre-flight đã xanh — trông như gate đã chạy và không báo gì. Ba commit mang theo mutant hỏng, và tuyên bố "52/52 mutant ✅" chưa từng được kiểm chứng.
 
@@ -72,16 +72,16 @@ C6 nói rõ: một guard chỉ được coi là đóng khi nó ghim **cả lớp
 và §4.12 là ba lần đóng lớp đó, và mỗi lần kèm **một mutant cho mỗi thể hiện
 còn lại** — không phải một mutant đại diện.
 
-### Số đo theo lớp (2026-12-28, MSVC 2022 / VS 17.12, Release)
+### Số đo theo lớp (2026-12-30, MSVC 2022 / VS 17.12, Release)
 
 | lớp | file .cpp | dòng đo được | tỉ lệ |
 |-----|-----------|----------------|--------|
-| `src/core` (kernel + guard) | 13 | 1 287 / 1 302 | 98,8 % |
+| `src/core` (kernel + guard) | 13 | 1 216 / 1 228 | 99,0 % |
 | `src/app` (composition root) | 2 | 197 / 248 | 79,4 % |
-| `src/services` | 43 | 3 646 / 4 740 | 76,9 % |
-| `src/utils` (tiện ích dùng chung) | 9 | 408 / 466 | 87,6 % |
-| `src/modules` (lớp plugin) | 35 | 3 350 / 5 088 | 65,8 % |
-| **tổng** | **102** | **8 888 / 11 844** | **75,0 %** |
+| `src/services` | 43 | 3 633 / 4 727 | 76,9 % |
+| `src/utils` (tiện ích dùng chung) | 9 | 412 / 470 | 87,7 % |
+| `src/modules` (lớp plugin) | 35 | 3 447 / 5 063 | 68,1 % |
+| **tổng** | **102** | **8 905 / 11 736** | **75,9 %** |
 
 `src/services` có 44 translation unit **nguồn** nhưng 43 file **đo được**:
 `PanStyle.cpp` chỉ là VTK boilerplate (`vtkStandardNewMacro`), nằm trong
@@ -263,9 +263,7 @@ Cách sửa đã áp dụng:
 * `src/core/AtRestCipher.cpp`: hàm đọc file khoá được đánh dấu
   `ATREST_NOINLINE` vì unity build gấp nó vào `loadKey()`.
 * `src/core/CryptoUtils.cpp`: `verifyPassword()` được đánh dấu
-  `CRYPTO_NOINLINE`, và hai nhánh (định dạng mới / legacy) được giữ tách
-  biệt — nếu không, MSVC gộp hai lệnh `return` giống nhau và dòng so sánh
-  của định dạng mới bị báo là "chưa bao giờ thực thi".
+  `CRYPTO_NOINLINE` và chỉ chấp nhận định dạng mật khẩu PBKDF2.
 
 `AppCore` và plugin vẫn dùng unity: tất cả TU của chúng đều xuất hiện trong
 báo cáo, và C2 sẽ bắt khi một TU mới bị "nuốt".
@@ -928,10 +926,10 @@ cũng phải ghi** — không có trạng thái "không biết".
 
 | Dữ liệu | Trạng thái | Cơ chế |
 |----------|-----------|--------|
-| Lịch sử chat (`chat_sessions_<user>.json`) | **Đã niêm phong** | `SecretVault` (DPAPI CurrentUser trên Windows); file cũ dạng plaintext vẫn đọc được và được seal lại ở lần `save()` kế tiếp |
+| Lịch sử chat (`chat_sessions_<user>.json`) | **Đã niêm phong** | `SecretVault` (DPAPI CurrentUser trên Windows); trên Windows, tệp cũ phải được chuyển bằng `QtDataUpgrade` trước khi mở |
 | Khoá licence, mật khẩu, SMTP credential | **Đã niêm phong** | `SecretVault` (`enc1:`) |
-| **Khoá API của nhà cung cấp AI** | **Đã niêm phong** | `UserSettingsStore::secretKeys()` — khoá nằm trong namespace `secret_`, mã hoá bằng `SecretVault`; bản plaintext cũ được dọn khi nạp |
-| Ảnh đính kèm & thumbnail (`Upload/`, `Thumbnails/`) | **Đã niêm phong** | ADR 0031 — AES-256-GCM bằng **cùng key at-rest** mà dịch vụ AI dùng; giải mã hoàn toàn in-memory (§4.15) |
+| **Khoá API của nhà cung cấp AI** | **Đã niêm phong** | `UserSettingsStore::secretKeys()` — khoá nằm trong namespace `secret_`, mã hoá bằng `SecretVault`; bản cũ trong `Config_User.ini` được chuyển ngoại tuyến |
+| Tệp chat & thumbnail (thư mục con `Files` và `Images` trong `Upload` và `Thumbnails`) | **Đã niêm phong** | ADR 0031 — AES-256-GCM bằng **cùng key at-rest** mà dịch vụ AI dùng; giải mã hoàn toàn in-memory (§4.15) |
 | **Trên POSIX** (`SecretVault`, `AtRestCipher`) | **Giới hạn nền tảng (documented)** | C++ app nhắm Windows Native (DPAPI + CNG); trên POSIX fallback lưu `plain:` có cảnh báo tường minh. AI Python service sở hữu cryptography độc lập trên mọi OS |
 
 ### 5.2 Vault fail-closed (đã đóng)
@@ -999,7 +997,7 @@ Bốn gate đều chạy offline (không tải ONNX Runtime 323 MB, không cài 
 | 1 | `cmake -DSOURCE_DIR=<repo> -P tests/CheckArchitectureBoundaries.cmake` | exit 0 | một luật ranh giới bị vi phạm |
 | 2 | `ctest --test-dir build -C Release --output-on-failure` | 51/51 | một hợp đồng quan sát được bị phá |
 | 3 | `python tests/coverage_gate.py` | "102 file(s) at or above their floors" | một file đã **thoát** khỏi phép đo, hoặc coverage **tụt** dưới floor |
-| 4 | `python tests/mutation_check.py` | Mục tiêu "115/115 killed, 0 survived, 0 stale, 0 invalid" | một quyết định bảo vệ **không còn được ghim** |
+| 4 | `python tests/mutation_check.py` | Mục tiêu "124/124 killed, 0 survived, 0 stale, 0 invalid" | một quyết định bảo vệ **không còn được ghim** |
 
 Bước 4 **tự kiểm mục tiêu của mình trước khi rebuild** (file tồn tại, anchor
 đúng một lần, header đã ghim) — nên nó đỏ **ngay** với danh sách mutant hỏng,

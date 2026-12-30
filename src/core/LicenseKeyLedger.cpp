@@ -22,8 +22,6 @@ void LicenseKeyLedger::load()
 
     const QStringList storedKeys = m_settings->value("LicenseKeys/keys").toStringList();
     for (const QString &stored : storedKeys) {
-        // Values may be DPAPI-encrypted (enc1:...) or legacy plaintext; the
-        // vault passes the latter through so old configs migrate transparently.
         const QString key = SecretVault::decrypt(stored);
         if (key.isEmpty()) {
             // Undecryptable (other user/machine, tampered blob). Keep the raw
@@ -36,16 +34,8 @@ void LicenseKeyLedger::load()
         }
         // Subkey path uses a hash so the plaintext key never appears in the INI.
         const QString bucket = CryptoUtils::sha256Hex(key);
-        bool used = m_settings->value("LicenseKeys/" + bucket + "_used", false).toBool();
-        QString keyOwner = m_settings->value("LicenseKeys/" + bucket + "_user").toString();
-        // Legacy format used the plaintext key directly in the path — migrate it.
-        if (!m_settings->contains("LicenseKeys/" + bucket + "_used") &&
-            m_settings->contains("LicenseKeys/" + key + "_used")) {
-            used = m_settings->value("LicenseKeys/" + key + "_used", false).toBool();
-            keyOwner = m_settings->value("LicenseKeys/" + key + "_user").toString();
-            m_settings->remove("LicenseKeys/" + key + "_used");
-            m_settings->remove("LicenseKeys/" + key + "_user");
-        }
+        const bool used = m_settings->value("LicenseKeys/" + bucket + "_used", false).toBool();
+        const QString keyOwner = m_settings->value("LicenseKeys/" + bucket + "_user").toString();
         m_keys[key] = used;
         if (!keyOwner.isEmpty()) m_owners[key] = keyOwner;
         // Remember the protected blob so a later save() can keep it if the OS
@@ -141,9 +131,6 @@ bool LicenseKeyLedger::release(const QString &key, QString &previousOwner)
         const QString bucket = CryptoUtils::sha256Hex(key);
         m_settings->remove("LicenseKeys/" + bucket + "_used");
         m_settings->remove("LicenseKeys/" + bucket + "_user");
-        // Legacy plaintext-path entries (pre-encryption configs)
-        m_settings->remove("LicenseKeys/" + key + "_used");
-        m_settings->remove("LicenseKeys/" + key + "_user");
     }
     return true;
 }

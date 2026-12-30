@@ -76,6 +76,7 @@ private slots:
     void userAttachmentsAreRenderedSafely();
     void theThinkingIndicatorFollowsTheInsertIndex();
     void theThinkingIndicatorIsNotDuplicatedWhenAgentIsRunning();
+    void committedAnswersApplyOnlyToTheirTraceGroup();
     void theAgentTraceRendersStepAnswersWhileInProgress();
     void theAgentTraceSuppressesDuplicateStepAnswersWhenFinalAnswerArrives();
     void agentTaskProgressTracksCompletedRunningAndPending();
@@ -1021,13 +1022,15 @@ void TestPluginUi::userAttachmentsAreRenderedSafely()
     const QString png = dir.filePath(QStringLiteral("photo.png"));
     QFile pngFile(png);
     QVERIFY(pngFile.open(QIODevice::WriteOnly));
-    pngFile.write(QByteArray("\x89PNG\r\n\x1a\n", 8));
+    pngFile.write(AtRestCipher::seal(QByteArray("\x89PNG\r\n\x1a\n", 8),
+        QString::fromLatin1(FileUtilities::AttachmentContext)));
     pngFile.close();
 
     const QString jpg = dir.filePath(QStringLiteral("photo.jpg"));
     QFile jpgFile(jpg);
     QVERIFY(jpgFile.open(QIODevice::WriteOnly));
-    jpgFile.write(QByteArray("\xff\xd8\xff\xe0", 4));
+    jpgFile.write(AtRestCipher::seal(QByteArray("\xff\xd8\xff\xe0", 4),
+        QString::fromLatin1(FileUtilities::AttachmentContext)));
     jpgFile.close();
 
     // A sealed attachment is ciphertext on disk: a file:// link would hand the
@@ -1137,6 +1140,32 @@ void TestPluginUi::theThinkingIndicatorIsNotDuplicatedWhenAgentIsRunning()
     history.append(makeMessage(ChatRole::User, "next"));
     ChatMessageRenderer::renderChatHistory(&browser, &context, history, true);
     QVERIFY(browser.toPlainText().contains("ai.thinking"));
+}
+
+void TestPluginUi::committedAnswersApplyOnlyToTheirTraceGroup()
+{
+    PluginMock::AppContext context(QDir::tempPath());
+    QTextBrowser browser;
+    auto trace = [](const QString &type, const QString &text, bool streaming = false) {
+        const QJsonObject step{{"type", type}, {"content", text}, {"streaming", streaming}};
+        const QJsonObject envelope{{"steps", QJsonArray{step}}, {"status", "running"}};
+        return makeMessage(ChatRole::AgentTrace, QString::fromUtf8(QJsonDocument(envelope).toJson()));
+    };
+    const QList<ChatMessage> history{
+        trace("step_answer", "First draft"),
+        trace("final_answer", "Published answer"),
+        trace("step_answer", "Later draft"),
+        makeMessage(ChatRole::User, "Next turn"),
+        trace("step_answer", "New result"),
+        trace("final_answer", "Streaming answer", true),
+    };
+    ChatMessageRenderer::renderChatHistory(&browser, &context, history, false);
+    const auto text = browser.toPlainText();
+    QVERIFY(!text.contains("First draft"));
+    QVERIFY(!text.contains("Later draft"));
+    QCOMPARE(text.count("Published answer"), 1);
+    QCOMPARE(text.count("New result"), 1);
+    QCOMPARE(text.count("Streaming answer"), 1);
 }
 
 void TestPluginUi::theAgentTraceRendersStepAnswersWhileInProgress()

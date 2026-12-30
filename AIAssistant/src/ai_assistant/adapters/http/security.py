@@ -109,11 +109,6 @@ def require_local_peer(request: Request, policy: TransportPolicy, surface: str) 
     _reject(403, f"{surface} is restricted to trusted local callers")
 
 
-def require_loopback(request: Request, surface: str) -> None:
-    """Compatibility wrapper for callers that require literal loopback."""
-    require_local_peer(request, TransportPolicy(), surface)
-
-
 def _origin_of(value: str) -> str:
     """Reduce an ``Origin``/``Referer`` header to ``scheme://host[:port]``.
 
@@ -294,7 +289,6 @@ __all__ = [
     "mcp_exposed_without_token",
     "mcp_guarded_app",
     "require_local_origin",
-    "require_loopback",
     "require_token",
     "resolve_a2a_tenant",
 ]

@@ -39,11 +39,6 @@ def _index() -> dict[str, dict[str, Any]]:
     return {entry["id"]: entry for entry in manifest()["actions"]}
 
 
-@lru_cache(maxsize=1)
-def _aliases() -> dict[str, str]:
-    return {alias: entry["id"] for entry in manifest()["actions"] for alias in entry.get("aliases", [])}
-
-
 def normalize_text(text: str) -> str:
     """Accent/case-insensitive form so 'Ẩn mô hình 3D' == 'an mo hinh 3d'."""
     text = unicodedata.normalize("NFD", (text or "").casefold().replace("đ", "d"))
@@ -62,14 +57,12 @@ def _intent_index() -> dict[str, tuple[tuple[str, int], ...]]:
 
 def reload_manifest() -> None:
     """Drop caches so an edited manifest is picked up without a server restart."""
-    for cached in (_get_manifest_path, manifest, _index, _aliases, _intent_index):
+    for cached in (_get_manifest_path, manifest, _index, _intent_index):
         cached.cache_clear()
 
 
 def canonical_action(action: str) -> str | None:
-    if action in _index():
-        return action
-    return _aliases().get(action)
+    return action if action in _index() else None
 
 
 def action_ids() -> set[str]:
@@ -124,11 +117,6 @@ def trace_tool_name(tool_name: str, details: Any = None) -> str:
     return f"application_action:{action}"
 
 
-def looks_like_ui_action(_text: str) -> bool:
-    """Check if text looks like a UI action (deprecated)."""
-    return False
-
-
 def rank_actions_for_step(step_text: str) -> list[tuple[str, int]]:
     """Rank canonical actions matching phrases in step_text."""
     haystack = f" {normalize_text(step_text)} "
@@ -156,7 +144,6 @@ __all__ = [
     "action_intents",
     "canonical_action",
     "canonicalise_action_params",
-    "looks_like_ui_action",
     "manifest",
     "normalize_text",
     "rank_actions_for_step",

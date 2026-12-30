@@ -92,8 +92,8 @@ jobs:
         # Ultralytics rewrites the framework argument the provenance used to
         # record as the request.
         run: |
-          python AIComputerVision/TrainModel.py --yes --det --epochs 1 --imgsz 64 --batch 2 --workers 0 --min-metric 'metrics/mAP50(B)=0'
-          python AIComputerVision/TrainModel.py --verify-manifest
+          python -m AIComputerVision.cvtrain.cli --yes --det --epochs 1 --imgsz 64 --batch 2 --workers 0 --min-metric 'metrics/mAP50(B)=0'
+          python -m AIComputerVision.cvtrain.cli --verify-manifest
           test -f AIComputerVision/Models/yolo11n.onnx
 
       - name: Prove an identical re-run is a no-op (default device)
@@ -104,7 +104,7 @@ jobs:
         # fake-backend suite alone (ADR 0015).
         run: |
           BEFORE=$(sha256sum AIComputerVision/Models/yolo11n.onnx | cut -d' ' -f1)
-          python AIComputerVision/TrainModel.py --yes --det --epochs 1 --imgsz 64 --batch 2 --workers 0 --min-metric 'metrics/mAP50(B)=0' --skip-unchanged 2>&1 | tee /tmp/skip.log
+          python -m AIComputerVision.cvtrain.cli --yes --det --epochs 1 --imgsz 64 --batch 2 --workers 0 --min-metric 'metrics/mAP50(B)=0' --skip-unchanged 2>&1 | tee /tmp/skip.log
           grep -q "already matches this invocation; skipping" /tmp/skip.log
           AFTER=$(sha256sum AIComputerVision/Models/yolo11n.onnx | cut -d' ' -f1)
           test "$BEFORE" = "$AFTER"
@@ -114,8 +114,8 @@ jobs:
         # No --min-metric here: the det job above already smoke-tests the gate,
         # and seg metric keys are allowed to differ from the det ones.
         run: |
-          python AIComputerVision/TrainModel.py --yes --seg --epochs 1 --imgsz 64 --batch 2 --workers 0 --device cpu
-          python AIComputerVision/TrainModel.py --verify-manifest
+          python -m AIComputerVision.cvtrain.cli --yes --seg --epochs 1 --imgsz 64 --batch 2 --workers 0 --device cpu
+          python -m AIComputerVision.cvtrain.cli --verify-manifest
           test -f AIComputerVision/Models/yolo11n-seg.onnx
 
       - name: Interrupt a run to leave a resumable checkpoint
@@ -139,7 +139,7 @@ jobs:
           # assignment (``find`` on a path that does not exist yet returns 1)
           # aborts the whole step before the trainer has created the directory.
           mkdir -p "$RESUME_RUNS/detect"
-          python AIComputerVision/TrainModel.py --yes --det --epochs 5 --imgsz 64 --batch 2 --workers 0 --device cpu --runs-dir "$RESUME_RUNS" &
+          python -m AIComputerVision.cvtrain.cli --yes --det --epochs 5 --imgsz 64 --batch 2 --workers 0 --device cpu --runs-dir "$RESUME_RUNS" &
           TRAIN_PID=$!
           CHECKPOINT=""
           for _ in $(seq 1 240); do
@@ -187,12 +187,12 @@ jobs:
           RESUME_RUNS="$GITHUB_WORKSPACE/ResumeRuns"
           BEFORE=$(find "$RESUME_RUNS/detect" -maxdepth 1 -type d -name 'train-*' | wc -l)
           test "$BEFORE" -eq 1
-          python AIComputerVision/TrainModel.py --yes --det --resume --imgsz 64 --batch 2 --workers 0 --device cpu --runs-dir "$RESUME_RUNS" 2>&1 | tee /tmp/resume.log
+          python -m AIComputerVision.cvtrain.cli --yes --det --resume --imgsz 64 --batch 2 --workers 0 --device cpu --runs-dir "$RESUME_RUNS" 2>&1 | tee /tmp/resume.log
           grep -q "Resuming yolo11n.onnx" /tmp/resume.log
           AFTER=$(find "$RESUME_RUNS/detect" -maxdepth 1 -type d -name 'train-*' | wc -l)
           test "$BEFORE" -eq "$AFTER"
           python -c "import json, sys; from pathlib import Path; runs=list(Path(sys.argv[1]).glob('train-*/weights/last.pt')); assert len(runs) == 1, runs; m=json.loads(Path('AIComputerVision/Models/manifest.json').read_text()); e=m['entries']['yolo11n.onnx']; assert e['epochs'] == 5, e; assert e['epochs_completed'] == 5, e; assert e['resume_from'].endswith('last.pt'), e" "$RESUME_RUNS/detect"
-          python AIComputerVision/TrainModel.py --verify-manifest
+          python -m AIComputerVision.cvtrain.cli --verify-manifest
 
       - name: Upload training logs (kept on failure too)
         if: always()
@@ -244,8 +244,8 @@ jobs:
         # native stack (torch/onnx/onnxruntime/onnxslim), not the mask head,
         # which the Linux job already exercises end to end.
         run: |
-          python AIComputerVision/TrainModel.py --yes --det --epochs 1 --imgsz 64 --batch 2 --workers 0 --device cpu
-          python AIComputerVision/TrainModel.py --verify-manifest
+          python -m AIComputerVision.cvtrain.cli --yes --det --epochs 1 --imgsz 64 --batch 2 --workers 0 --device cpu
+          python -m AIComputerVision.cvtrain.cli --verify-manifest
           if (-not (Test-Path AIComputerVision/Models/yolo11n.onnx)) { throw "the Windows export did not produce yolo11n.onnx" }
 
       - name: Upload training logs (kept on failure too)

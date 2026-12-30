@@ -51,9 +51,12 @@ class EncryptedPendingActionStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "pending.json"
             path.write_text(json.dumps({"act-1": {"tool": "legacy"}}), encoding="utf-8")
+            original = path.read_bytes()
             store = PendingActionStore(path, cipher=_cipher())
-            with self.assertRaises(StorageDecryptionError):
+            with self.assertRaisesRegex(StorageDecryptionError, r"scripts/seal_plaintext_state\.py"):
                 store.load()
+            self.assertEqual(path.read_bytes(), original)
+            self.assertNotIn("act-1", store)
 
     def test_a_plaintext_pending_file_is_still_readable_without_a_key(self):
         """A store *without* a key is a plaintext store by design.

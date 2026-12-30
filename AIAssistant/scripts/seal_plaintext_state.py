@@ -35,7 +35,8 @@ import argparse
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
 from ai_assistant.adapters.persistence.pending_store import PendingActionStore
 from ai_assistant.adapters.persistence.sqlite_store import SqliteTaskStore
@@ -44,7 +45,7 @@ from ai_assistant.adapters.persistence.storage_crypto import (
     StorageCryptoError,
 )
 from ai_assistant.config.paths import get_paths
-from ai_assistant.settings import storage_key
+from scripts.upgrade_state import existing_cipher
 
 TASK_DB_NAME = "tasks.sqlite"
 PENDING_NAME = "pending_agent_actions.json"
@@ -52,26 +53,9 @@ PENDING_NAME = "pending_agent_actions.json"
 
 def _state_paths() -> tuple[Path, Path]:
     data_dir = get_paths().data_dir
-    return data_dir / TASK_DB_NAME, data_dir / PENDING_NAME
-
-
-def _configured_cipher() -> AesGcmFieldCipher:
-    """The cipher the application itself would use.
-
-    Read through the same settings the composition root reads, so the
-    script cannot drift from the application into sealing with a *different*
-    key than the one the app opens with.
-    """
-    configured = storage_key()
-    if not configured:
-        message = (
-            "no at-rest key is configured: set AI_STORAGE_KEY or AI_STORAGE_KEY_FILE "
-            "before sealing the local state"
-        )
-        raise StorageCryptoError(message)
-    from ai_assistant.adapters.persistence.storage_crypto import cipher_from_key_text
-
-    return cipher_from_key_text(configured, source="AI_STORAGE_KEY")
+    if data_dir.name.casefold() != "aiassistant":
+        data_dir = data_dir / "AIAssistant"
+    return data_dir / "Cache" / TASK_DB_NAME, data_dir / PENDING_NAME
 
 
 def _seal_task_store(db_path: Path, cipher: AesGcmFieldCipher) -> int:
@@ -103,6 +87,11 @@ def _verify(db_path: Path, pending_path: Path, cipher: AesGcmFieldCipher) -> int
     if pending_path.exists():
         raw = pending_path.read_text(encoding="utf-8")
         is_sealed = raw.strip().startswith("enc:v1:")
+        if is_sealed:
+            try:
+                cipher.open(raw, context="pending.actions")
+            except StorageCryptoError:
+                is_sealed = False
         sealed = sealed and is_sealed
         print(f"  pending payload sealed  : {'yes' if is_sealed else 'NO'}")
     print("")
@@ -127,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     if not db_path.exists() and not pending_path.exists():
         print(f"no local state found under {get_paths().data_dir}")
         return 0
-    cipher = _configured_cipher()
+    cipher = existing_cipher()
 
     if args.verify:
         return _verify(db_path, pending_path, cipher)

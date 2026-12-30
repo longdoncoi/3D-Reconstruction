@@ -37,9 +37,10 @@ class RegistrationTests(unittest.TestCase):
         self.assertEqual(registry.names(), ["read_file"])
         self.assertEqual([t.name for t in registry.get_all()], ["read_file"])
 
-    def test_register_all_registers_every_tool_in_order(self):
+    def test_names_preserve_registration_order(self):
         registry = ToolRegistry()
-        registry.register_all([_tool("a"), _tool("b")])
+        registry.register(_tool("a"))
+        registry.register(_tool("b"))
         self.assertEqual(registry.names(), ["a", "b"])
 
     def test_reregistering_a_name_replaces_the_definition(self):

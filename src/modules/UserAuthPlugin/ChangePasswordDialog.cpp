@@ -132,7 +132,7 @@ void ChangePasswordDialog::onApply() {
         QTimer::singleShot(1500, this, &QDialog::accept);
     } else {
         // Branch on the structured code — never on the Vietnamese message text.
-        const QString key = IUserManager::authErrorKey(code);
+        const QString key = authErrorKey(code);
         setStatus(key.isEmpty() ? msg : UserAuthPlugin::translate(key), false);
     }
 }

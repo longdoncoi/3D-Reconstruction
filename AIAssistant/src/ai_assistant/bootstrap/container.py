@@ -12,14 +12,13 @@ from ..application.tasks import TaskService
 from ..application.tools import ToolExecutionService
 from ..domain.security import DataClassification
 from ..domain.specialists import Specialist
-from ..domain.tools import BUILTIN_PLUGIN_ID, SideEffect, ToolSpec
+from ..domain.tools import BUILTIN_PLUGIN_ID, RETIRED_TOOL_NAMES, SideEffect, ToolSpec
 from ..observability.metrics import record_recovery
 from ..observability.tool_events import audit_tool_event
 from ..plugins.loader import load_entrypoint_plugins
 from ..plugins.registry import PluginRegistry
 from ..ports import AgentTaskExecutor, ToolEventSink, ToolExecutor, ToolGateway
 from ..settings import ArchitectureSettings
-from ..tools.aliases import canonical_tool_name
 from ..tools.definition import ToolDefinition, parameters_from_json_schema
 from ..tools.registry import ToolRegistry
 from .runtime import PlatformToolGateway
@@ -112,13 +111,9 @@ def tool_spec_from(entry: Any, executor: ToolExecutor | None) -> ToolSpec | None
     existing_spec = getattr(entry, "spec", None)
     if isinstance(existing_spec, ToolSpec):
         return existing_spec
-    raw_name = str(entry.name)
-    name = canonical_tool_name(raw_name)
-    if name != raw_name:
-        # An alias is an advertised spelling, not a policy row. Refusing it
-        # here means a caller that bypasses ``build_container``'s skip cannot
-        # turn ``app_action_viewer`` into a read-only spec.
-        msg = f"Tool alias {raw_name!r} has no execution policy; use {name!r}"
+    name = str(entry.name)
+    if name in RETIRED_TOOL_NAMES:
+        msg = f"Reserved tool name: {name}"
         raise ValueError(msg)
     policy_value = getattr(entry, "policy", None)
     if policy_value is None:
@@ -162,8 +157,7 @@ def tool_definition_from_plugin(entry: Any) -> ToolDefinition | None:
     executor = getattr(entry, "executor", None)
     if not isinstance(spec, ToolSpec) or executor is None:
         return None
-    if canonical_tool_name(spec.name) != spec.name:
-        # Aliases are advertised names, not separate execution surfaces.
+    if spec.name in RETIRED_TOOL_NAMES:
         return None
     schema = dict(spec.input_schema) if isinstance(spec.input_schema, Mapping) else {}
     return ToolDefinition(
@@ -210,18 +204,14 @@ def merge_plugin_tools(registry: ToolRegistry, plugins: PluginRegistry) -> froze
     return frozenset(merged)
 
 
-def build_container(base_dir: Path, legacy_tools: "list[Any]",
-                    legacy_executors: Mapping[str, ToolExecutor], task_executor: AgentTaskExecutor,
+def build_container(base_dir: Path, catalog: list[ToolDefinition], task_executor: AgentTaskExecutor,
                     coordinator: TaskCoordinator | None = None,
                     tool_event_sink: ToolEventSink | None = None,
                     storage_cipher: FieldCipher | None = None) -> PlatformContainer:
     """Build the DI container.
 
-    ``legacy_tools`` is a list of catalog entries (``ToolDefinition`` objects
-    from :func:`ai_assistant.tools.factory.create_tool_registry`). Each entry is
-    converted once, through :func:`tool_spec_from`, into the domain
-    ``ToolSpec`` the single execution core consumes. The legacy dict format is
-    no longer accepted.
+    Each catalog entry carries its own executor. Convert its declared policy
+    once and register that same handler at the shared authorization boundary.
 
     ``tool_event_sink`` observes every execution at the chokepoint (agent loop,
     HITL approval, desktop action, A2A task worker). The default is
@@ -230,13 +220,8 @@ def build_container(base_dir: Path, legacy_tools: "list[Any]",
     """
     settings = ArchitectureSettings.load(base_dir)
     plugins = PluginRegistry(settings.allowed_plugins)
-    for entry in legacy_tools:
-        name = str(getattr(entry, "name", ""))
-        if canonical_tool_name(name) != name:
-            # The model still sees the alias; the execution catalogue holds
-            # only the canonical tool, so one invocation has one policy row.
-            continue
-        executor = legacy_executors.get(name) or getattr(entry, "handler", None)
+    for entry in catalog:
+        executor = entry.handler
         if executor is None:
             continue
         spec = tool_spec_from(entry, executor)
@@ -260,17 +245,6 @@ def build_container(base_dir: Path, legacy_tools: "list[Any]",
     task_cache_dir = settings.data_dir / "Cache"
     task_cache_dir.mkdir(parents=True, exist_ok=True)
     task_db_path = task_cache_dir / "tasks.sqlite"
-    legacy_task_db = settings.data_dir / "tasks.sqlite"
-    if legacy_task_db.exists() and not task_db_path.exists():
-        import shutil
-        try:
-            shutil.move(str(legacy_task_db), str(task_db_path))
-            for ext in ("-wal", "-shm"):
-                wal = legacy_task_db.with_name(legacy_task_db.name + ext)
-                if wal.exists():
-                    shutil.move(str(wal), str(task_cache_dir / wal.name))
-        except OSError:
-            task_db_path = legacy_task_db
     store = SqliteTaskStore(task_db_path, cipher=storage_cipher)
     task_service = TaskService(store, task_executor, settings.agent_capabilities,
                                shared_coordinator,

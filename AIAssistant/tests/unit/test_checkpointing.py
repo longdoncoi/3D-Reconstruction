@@ -571,54 +571,7 @@ class CleanupOldCheckpointsTests(unittest.TestCase):
             self.assertEqual(remaining, 100)
 
 
-class LegacyMigrationAndPathResolutionTests(unittest.TestCase):
-    def test_migrate_legacy_checkpoint_moves_db_and_sidecars(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            previous = Path.cwd()
-            os.chdir(root)
-            try:
-                legacy = root / "Cache" / "checkpoint.sql"
-                legacy.parent.mkdir(parents=True, exist_ok=True)
-                legacy.write_bytes(b"db")
-                legacy.with_name("checkpoint.sql-wal").write_bytes(b"wal")
-                legacy.with_name("checkpoint.sql-shm").write_bytes(b"shm")
-
-                target = root / "data" / "AIAssistant" / "Cache" / "checkpoint.sql"
-                cp_module._migrate_legacy_checkpoint(target)
-
-                self.assertFalse(legacy.exists())
-                self.assertEqual(target.read_bytes(), b"db")
-                self.assertEqual(target.with_name("checkpoint.sql-wal").read_bytes(), b"wal")
-                self.assertEqual(target.with_name("checkpoint.sql-shm").read_bytes(), b"shm")
-
-                # Second migration case with no WAL/SHM sidecars.
-                target_plain = root / "data2" / "AIAssistant" / "Cache" / "checkpoint.sql"
-                legacy.write_bytes(b"db2")
-                cp_module._migrate_legacy_checkpoint(target_plain)
-                self.assertFalse(legacy.exists())
-                self.assertEqual(target_plain.read_bytes(), b"db2")
-                self.assertFalse(target_plain.with_name("checkpoint.sql-wal").exists())
-            finally:
-                os.chdir(previous)
-
-    def test_migrate_legacy_checkpoint_ignores_os_error(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            previous = Path.cwd()
-            os.chdir(root)
-            try:
-                legacy = root / "Cache" / "checkpoint.sql"
-                legacy.parent.mkdir(parents=True, exist_ok=True)
-                legacy.write_bytes(b"db")
-                target = root / "data" / "AIAssistant" / "Cache" / "checkpoint.sql"
-                with mock.patch("shutil.move", side_effect=OSError("locked")):
-                    cp_module._migrate_legacy_checkpoint(target)
-                self.assertTrue(legacy.exists())
-                self.assertFalse(target.exists())
-            finally:
-                os.chdir(previous)
-
+class PathResolutionTests(unittest.TestCase):
     def test_resolve_app_data_checkpoint_handles_aiassistant_root_and_relative_part(self):
         with tempfile.TemporaryDirectory() as tmp:
             ai_root = Path(tmp) / "AIAssistant"
@@ -628,50 +581,24 @@ class LegacyMigrationAndPathResolutionTests(unittest.TestCase):
             )
             self.assertEqual(resolved, ai_root.resolve() / "Cache" / "checkpoint.sql")
 
-    def test_migrate_legacy_checkpoint_leaves_existing_target_untouched(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            previous = Path.cwd()
-            os.chdir(root)
-            try:
-                legacy = root / "Cache" / "checkpoint.sql"
-                legacy.parent.mkdir(parents=True, exist_ok=True)
-                legacy.write_bytes(b"legacy")
-                target = root / "data" / "AIAssistant" / "Cache" / "checkpoint.sql"
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(b"current")
-
-                cp_module._migrate_legacy_checkpoint(target)
-
-                self.assertEqual(target.read_bytes(), b"current")
-                self.assertTrue(legacy.exists())
-            finally:
-                os.chdir(previous)
-
     def test_resolve_app_data_checkpoint_adds_and_strips_aiassistant_prefix(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "data"
             root.mkdir()
-            with mock.patch.object(cp_module, "_migrate_legacy_checkpoint") as migrate:
-                resolved = cp_module._resolve_app_data_checkpoint(
-                    Path("AIAssistant/Cache/checkpoint.sql"), str(root),
-                )
+            resolved = cp_module._resolve_app_data_checkpoint(
+                Path("AIAssistant/Cache/checkpoint.sql"), str(root),
+            )
             expected = root.resolve() / "AIAssistant" / "Cache" / "checkpoint.sql"
             self.assertEqual(resolved, expected)
-            migrate.assert_called_once_with(expected)
 
     def test_resolve_checkpoint_path_honours_app_data_dir(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "data"
             root.mkdir()
-            with (
-                mock.patch.dict(os.environ, {"APP_DATA_DIR": str(root)}),
-                mock.patch.object(cp_module, "_migrate_legacy_checkpoint") as migrate,
-            ):
+            with mock.patch.dict(os.environ, {"APP_DATA_DIR": str(root)}):
                 resolved = cp_module._resolve_checkpoint_path("Cache/checkpoint.sql")
             expected = root.resolve() / "AIAssistant" / "Cache" / "checkpoint.sql"
             self.assertEqual(Path(resolved), expected)
-            migrate.assert_called_once_with(expected)
 
     def test_resolve_checkpoint_path_prefixes_aiassistant_from_repo_root(self):
         with tempfile.TemporaryDirectory() as tmp:

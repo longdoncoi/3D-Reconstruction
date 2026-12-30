@@ -1,4 +1,4 @@
-"""Cross-language contract tests: the Qt dock widget <-> ``TrainModel.py``.
+"""Cross-language contract tests: the Qt dock widget <-> ``cvtrain.cli``.
 
 ``AITrainDockWidget`` builds the command line by hand, labels its checkboxes by
 hand, and parses stdout with a hand-written regular expression. None of that is
@@ -23,7 +23,6 @@ from cvtrain.progress import PROGRESS_PREFIX, ProgressReporter
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCK = REPO_ROOT / "src" / "modules" / "AIProcessorPlugin" / "AITrainDockWidget.cpp"
 HEADER = REPO_ROOT / "src" / "include" / "AIConstants.h"
-ENTRY_POINT = Path(__file__).resolve().parents[1] / "TrainModel.py"
 
 _missing_dock = f"AITrainDockWidget.cpp not found at {DOCK}"
 
@@ -85,14 +84,14 @@ class LaunchContractTests(unittest.TestCase):
         self.assertTrue(cfg.auto_confirm, "without --yes the app would hang on our Y/N prompt")
         self.assertEqual(set(cfg.models), set(MODEL_REGISTRY.keys()))
 
-    def test_train_script_constant_points_at_the_existing_entry_point(self) -> None:
-        if not HEADER.exists():  # pragma: no cover - checkout without C++ sources
-            self.skipTest("AIConstants.h not found")
-        match = re.search(r'trainScript\(\)\s*\{[^"]*"([^"]+)"', HEADER.read_text(encoding="utf-8"))
-        self.assertIsNotNone(match, "trainScript() not found in AIConstants.h")
+    def test_the_dock_launches_the_cli_module_in_the_package_parent(self) -> None:
+        self.assertIn("setWorkingDirectory(paths->aiComputerVisionDir())", self.text)
+        self.assertIn('args << "-m" << AppConstants::AIProcessor::trainModule() << "--yes"', self.text)
+        match = re.search(r'trainModule\(\)\s*\{[^"]*"([^"]+)"', HEADER.read_text(encoding="utf-8"))
+        self.assertIsNotNone(match)
         assert match is not None
-        self.assertEqual(match.group(1), ENTRY_POINT.name)
-        self.assertTrue(ENTRY_POINT.exists(), f"{ENTRY_POINT} must exist, the app launches it by name")
+        self.assertEqual(match.group(1), "cvtrain.cli")
+        self.assertTrue((Path(__file__).resolve().parents[1] / "cvtrain" / "cli.py").is_file())
 
 
 @unittest.skipUnless(DOCK.exists(), _missing_dock)

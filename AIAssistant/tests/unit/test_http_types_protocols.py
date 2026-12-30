@@ -24,7 +24,6 @@ PROTOCOLS = (
     _types.LLMModuleLike,
     _types.RAGModuleLike,
     _types.ActionManifestLike,
-    _types.PluginSpecLike,
     _types.PlatformSettingsLike,
     _types.PlatformLike,
     _types.ChatbotAgentLike,

@@ -14,7 +14,7 @@ báo rõ các ngoại lệ (ADR 0048/0051).
 | `AI_ADMIN_TOKEN` | Secret ngẫu nhiên, lấy từ secret store | Bắt buộc cho admin và `/metrics` |
 | `AI_AGENT_TOKEN` | Secret khác admin token | Bắt buộc cho chat, agent và `/v1/models` |
 | `AI_A2A_TOKEN` hoặc `AI_A2A_TENANTS` | Credential inbound | Không có tenant A2A ẩn danh |
-| `AI_A2A_OUTBOUND_TOKEN` | Credential peer cấp cho instance này | Discovery/dispatch A2A có bearer; có thể dùng chung `AI_A2A_TOKEN` chỉ trong single-tenant |
+| `AI_A2A_OUTBOUND_TOKEN` | Credential peer cấp cho instance này | Chỉ dùng token gửi riêng cho discovery và dispatch. Thiếu token gửi thì từ chối gọi peer. |
 | `AI_A2A_ALLOW_INSECURE_HTTP` | `0`/không đặt | Bearer outbound chỉ đi qua HTTPS; `1` chỉ là ngoại lệ development có chủ ý |
 | `AI_MCP_TOKEN` | Secret riêng cho MCP | Thiếu token thì `/mcp` không được mount |
 | `AGENT_SANDBOX_RUNTIME` | `docker` + `AGENT_SANDBOX_IMAGE=<image đã duyệt>` | OS boundary cho tool execution |
@@ -37,7 +37,12 @@ Log khởi động **không được** có `Checkpoint backend unavailable` hay
 
 ## 1.1 Dữ liệu lưu cục bộ (threat model hiện tại)
 
-`tasks.sqlite` (message/result/metadata/event log) và
+Trước khi khởi động trên hồ sơ cũ, thực hiện [quy trình chuyển đổi
+đồng loạt](../../Docs/UPGRADE.md) khi đã dừng ghi. Khóa mặc định Windows
+cần có lớp bảo vệ DPAPI. Kiểm tra từng ID yêu cầu, phiên và chủ sở hữu
+của hàng đợi. Không còn tự di chuyển cơ sở dữ liệu khi nạp dịch vụ.
+
+Trong thư mục dữ liệu AIAssistant, `Cache/tasks.sqlite` (message/result/metadata/event log) và
 `pending_agent_actions.json` (đối số tool, bước suy luận, ngữ cảnh chờ duyệt)
 được mã hoá **at-rest theo field** bằng AES-256-GCM (ADR 0027): envelope
 `enc:v1:<base64(nonce||ciphertext)>`. Từ ADR 0037, associated data mang **id
@@ -48,7 +53,7 @@ bundle đã seal** (`owner`, `classification`, `status`, `context_id`, `origin`)
 sửa ngoài nền tảng — store đối chiếu và **từ chối dòng** nếu lệch.
 
 Một state đã seal bằng định dạng cũ (chỉ ràng buộc theo tên cột) được store
-**từ chối mở**; người vận hành chạy một lần:
+**từ chối mở**. Người vận hành kiểm tra bản sao nguồn trước khi chuyển đổi ngoại tuyến.
 
 ```powershell
 python AIAssistant/scripts/migrate_state_row_binding.py --verify   # xem trạng thái

@@ -213,7 +213,7 @@ def _register_optional_protocols(
     """
     global logger
 
-    from ai_assistant.adapters.a2a import build_a2a_router
+    from ai_assistant.adapters.a2a_router import build_a2a_router
     from ai_assistant.adapters.http.security import (
         mcp_exposed_without_token,
         mcp_guarded_app,
@@ -619,7 +619,7 @@ def _compose_once(attempt: _CompositionAttempt) -> dict[str, Any]:
             web_search_settings,
         )
         from ai_assistant.tools import action_manifest
-        from ai_assistant.tools.factory import create_tool_registry, platform_executors
+        from ai_assistant.tools.factory import create_tool_registry
 
         # Paths and logging first: honoring APP_DATA_DIR here ensures Docker
         # read-only root and Qt installed bundles write logs into the same
@@ -709,8 +709,7 @@ def _compose_once(attempt: _CompositionAttempt) -> dict[str, Any]:
         )
         platform = build_container(
             PACKAGE_ROOT,
-            list(_tool_registry.get_all()),
-            platform_executors(_tool_registry),
+            _tool_registry.get_all(),
             runtime_modules.execute_a2a_task,
             storage_cipher=storage_cipher,
         )

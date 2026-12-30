@@ -7,6 +7,7 @@ the coverage-file split; submit paths from ``test_coverage_boost2.py``.)
 """
 from __future__ import annotations
 
+import json
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -228,6 +229,22 @@ class TraceContextPropagationTests(unittest.TestCase):
 
     _EXPECTED = "00-" + "ab" * 16 + "-" + "cd" * 8 + "-01"
 
+    def test_send_uses_the_standard_route_and_message_context(self) -> None:
+        endpoint = "https://trusted.example.com/peer"
+        client = TrustedA2AClient(trusted_endpoints=frozenset({endpoint}), bearer_token=_TOKEN)
+        card = RemoteAgentCard(endpoint, "Agent", "1.0.0", frozenset({"supervisor"}), False)
+        with patch.object(client, "_read_card", return_value=card), patch(
+            "ai_assistant.adapters.a2a_client.urlopen",
+        ) as opened:
+            opened.return_value.__enter__.return_value.read.return_value = b'{"task": {"id": "task"}}'
+            client.submit(endpoint, "supervisor", "hello", context_id="thread")
+        request = opened.call_args.args[0]
+        self.assertEqual(request.full_url, endpoint + "/message:send")
+        self.assertEqual(request.get_header("A2a-version"), "0.3")
+        payload = json.loads(request.data)
+        self.assertNotIn("context_id", payload)
+        self.assertEqual(payload["message"]["contextId"], "thread")
+
     def _capture_headers(self) -> dict[str, str]:
         client = TrustedA2AClient(
             trusted_endpoints=frozenset({"https://trusted.example.com"}), timeout_seconds=5,
@@ -272,9 +289,10 @@ class A2ATransportHardeningTests(unittest.TestCase):
     def test_a_redirect_is_refused_not_followed(self) -> None:
         """A 30x from a trusted peer points at a destination the allowlist
         never approved — following it would be SSRF behind the allowlist."""
-        from ai_assistant.adapters.a2a_client import _RefuseRedirects
+        from ai_assistant.adapters.a2a_client import _OPENER
+        from ai_assistant.adapters.http_policy import NoRedirect
 
-        handler = _RefuseRedirects()
+        handler = next(h for h in _OPENER.handlers if isinstance(h, NoRedirect))
         self.assertIsNone(
             handler.redirect_request(MagicMock(), MagicMock(), 302, "Found", {}, "http://evil.internal/"),
         )

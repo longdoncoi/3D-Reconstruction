@@ -24,7 +24,6 @@ from ai_assistant.adapters.http.security import (
     agent_guards,
     mcp_exposed_without_token,
     mcp_guarded_app,
-    require_loopback,
     resolve_a2a_tenant,
 )
 
@@ -108,13 +107,6 @@ class LocalSurfaceGuardTests(unittest.TestCase):
             peer=("not-an-ip", 50000), token="secret",
         ).get("/probe")
         self.assertEqual(response.status_code, 403)
-
-    def test_literal_loopback_compatibility_guard(self) -> None:
-        request = Request({
-            "type": "http", "method": "GET", "path": "/", "headers": [],
-            "client": _LOCAL,
-        })
-        require_loopback(request, "legacy")
 
     def test_foreign_browser_origin_is_refused(self) -> None:
         client = _client(TransportPolicy(allowed_origins=("http://127.0.0.1",),

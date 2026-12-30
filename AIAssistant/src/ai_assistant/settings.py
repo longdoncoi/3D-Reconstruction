@@ -39,9 +39,7 @@ def _env_flag(name: str, default: bool = False, env: Mapping[str, str] | None = 
 class ArchitectureSettings:
     """Validated, explicit runtime configuration for the new platform.
 
-    Existing legacy environment variables remain isolated in compatibility
-    adapters.  New components consume this object instead of reading process
-    environment at import time.
+    Read configuration at startup, outside module imports.
     """
 
     profile: str
@@ -116,7 +114,7 @@ class ArchitectureSettings:
             trusted_a2a_endpoints=frozenset(str(item) for item in a2a.get("trusted_endpoints", [])),
             agent_capabilities=frozenset(str(item) for item in agents.get("capabilities", [])),
             capability_scopes=capability_scopes,
-            allowed_plugins=frozenset(str(item) for item in plugins.get("enabled", ["builtin.legacy-tools"])),
+            allowed_plugins=frozenset(str(item) for item in plugins.get("enabled", ["builtin.tools"])),
             allowed_origins=tuple(str(item) for item in api.get("allowed_origins", [])),
             # A2A transport configuration (ADR 0001: centralized in settings, not import-time env reads)
             a2a_card_name=str(runtime.get("a2a_card_name", "3D-Reconstruction AI Assistant")),
@@ -480,14 +478,10 @@ def a2a_outbound_token(env: Mapping[str, str] | None = None) -> str:
     A multi-tenant receiver maps *incoming* tokens through
     ``AI_A2A_TENANTS``; that mapping must never be reused as an egress secret.
     Deployments with a distinct peer credential set ``AI_A2A_OUTBOUND_TOKEN``.
-    Single-tenant peers may share ``AI_A2A_TOKEN``, which remains the explicit
-    fallback for backward-compatible configuration.
+    Inbound credentials are never forwarded to another deployment.
     """
     values = os.environ if env is None else env
-    return (
-        values.get("AI_A2A_OUTBOUND_TOKEN", "").strip()
-        or values.get("AI_A2A_TOKEN", "").strip()
-    )
+    return values.get("AI_A2A_OUTBOUND_TOKEN", "").strip()
 
 
 def a2a_allow_insecure_http(env: Mapping[str, str] | None = None) -> bool:

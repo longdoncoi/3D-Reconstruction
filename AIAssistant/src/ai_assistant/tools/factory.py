@@ -58,10 +58,6 @@ def builtin_handlers(rag_context: RagContextPort | None = None,
         "multi_replace_file_content": tool_multi_replace_file_content,
         "create_directory": tool_create_directory,
         "application_action": tool_application_action,
-        "app_action_viewer": tool_application_action,
-        "app_action_reconstruction": tool_application_action,
-        "app_action_ai": tool_application_action,
-        "app_action_general": tool_application_action,
         "rag_search": rag_search_tool(rag_context),
         "web_search": web_search_tool(web_search),
         "go_to_definition": tool_go_to_definition,
@@ -69,16 +65,6 @@ def builtin_handlers(rag_context: RagContextPort | None = None,
         # Handoff markers: one entry per domain ``TRANSFER_TARGETS`` name.
         **TRANSFER_TOOL_HANDLERS,
     }
-
-
-def platform_executors(registry: ToolRegistry) -> dict[str, Callable[[dict[str, Any]], dict[str, Any]]]:
-    """Map each registered tool name to its in-process handler.
-
-    The composition root passes this mapping to the tool gateway so the single
-    execution core can dispatch catalogued tools without re-importing the
-    registry. Tools without a handler are omitted.
-    """
-    return {spec.name: spec.handler for spec in registry.get_all() if spec.handler}
 
 
 def create_tool_registry(rag_context: RagContextPort | None = None,
@@ -127,25 +113,4 @@ def create_tool_registry(rag_context: RagContextPort | None = None,
         )
         registry.register(spec)
 
-    # Note: `application_action` might not be in the file depending on the generation logic,
-    # as it was appended dynamically. Let's make sure it's there.
-    if registry.get("application_action") is None:
-        contract = tool_contract_for("application_action")
-        registry.register(ToolDefinition(
-            name="application_action",
-            description="Execute exactly ONE canonical desktop action. Choose the id whose meaning matches the CURRENT plan step.",
-            parameters={
-                "action": {"type": "string", "description": "Canonical desktop action id", "required": True},
-                "language": {"type": "string", "description": "Required only for language.change: vi or en", "required": False},
-                "username": {"type": "string", "description": "Optional login username", "required": False},
-                "password": {"type": "string", "description": "Optional login password", "required": False},
-            },
-            timeout_seconds=contract["timeout_seconds"],
-            policy=contract["policy"],
-            requires_approval=contract["requires_approval"],
-            classification=contract["classification"],
-            specialists=contract["specialists"],
-            handler=handlers.get("application_action")
-        ))
-        
     return registry

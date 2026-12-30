@@ -2,7 +2,7 @@
 
 ``llama_cpp`` may or may not be installed: the constructor classes are always
 patched with fakes so the load geometries (GPU, CPU fallback, vision) and the
-attribute-proxy behaviour are exercised without loading real weights.
+public backend behaviour are exercised without loading real weights.
 """
 from __future__ import annotations
 
@@ -136,7 +136,7 @@ class LlamaCppBackendLoadTests(unittest.TestCase):
 
 
 class LlamaCppBackendBehaviourTests(unittest.TestCase):
-    """Exercise generate, reload, and attribute proxying."""
+    """Exercise generation and the public backend contract."""
 
     def setUp(self) -> None:
         self.instance = MagicMock()
@@ -158,17 +158,10 @@ class LlamaCppBackendBehaviourTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.backend.generate([{"role": "user", "content": "hi"}])
 
-    def test_reload_is_noop(self) -> None:
-        self.assertIsNone(self.backend.reload())
-
-    def test_attribute_proxy_forwarded(self) -> None:
+    def test_native_attributes_are_not_part_of_the_backend(self) -> None:
         self.instance.n_ctx = 4096
-        self.assertEqual(self.backend.n_ctx, 4096)
-
-    def test_attribute_proxy_missing_raises(self) -> None:
-        self.backend._llm = object()  # plain object has no proxied attributes
         with self.assertRaises(AttributeError):
-            self.backend.does_not_exist
+            _ = self.backend.n_ctx
 
     def test_model_description_plain(self) -> None:
         self.assertEqual(self.backend.model_description, "llama.cpp model")

@@ -26,11 +26,6 @@ public:
     static void voxelGrid(std::vector<cv::Point3f> &pts,
                           std::vector<cv::Vec3b> &cols,
                           float leafSize = 0.005f);
-
-    // Density-based outlier removal (brute-force, for small clouds)
-    static void densityFilter(std::vector<cv::Point3f> &pts,
-                              std::vector<cv::Vec3b> &cols,
-                              float radius, int minNeighbors);
 };
 
 #endif // POINTCLOUDFILTER_H

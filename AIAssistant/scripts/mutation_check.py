@@ -228,9 +228,59 @@ class Mutant:
 #: Desktop inference admission, replay, and least-privilege transport boundaries.
 #: Post-verb polite normalization, coordinated verb inheritance and raw
 #: classification steps for resume validation add seven more.
-MIN_MUTANTS = 811
+#: Desktop cutover adds seven checks for state, owners, the registry and offline rollback.
+MIN_MUTANTS = 818
 
 MUTANTS: tuple[Mutant, ...] = (
+    Mutant(
+        "src/ai_assistant/agents/context.py",
+        "if not isinstance(owner, str) or not owner.strip():",
+        "if False:",
+        ("tests.unit.test_agent_resume_services",),
+        "a parked action can resume without a verified owner",
+    ),
+    Mutant(
+        "src/ai_assistant/adapters/persistence/storage_crypto.py",
+        "            message = f\"{context} requires an encrypted envelope\"",
+        "            return value",
+        ("tests.unit.test_storage_crypto",),
+        "unsealed task state is accepted at runtime",
+    ),
+    Mutant(
+        "src/ai_assistant/tools/action_manifest.py",
+        "return action if action in _index() else None",
+        "return action if action in _index() else \"mail.open\"",
+        ("tests.unit.test_action_manifest",),
+        "unknown action ids silently dispatch instead of failing",
+    ),
+    Mutant(
+        "src/ai_assistant/plugins/registry.py",
+        "if spec.name in RETIRED_TOOL_NAMES:",
+        "if False:",
+        ("tests.unit.test_plugin_tool_bridge",),
+        "a plugin can register a retired action with a new policy",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "_require(records == current, \"pending queue changed\")",
+        "_require(True, \"pending queue changed\")",
+        ("tests.unit.test_upgrade_state",),
+        "rollback overwrites a queue with newer requests",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "_require(_digest(stage) == _digest(target), \"destination changed\")",
+        "_require(True, \"destination changed\")",
+        ("tests.unit.test_upgrade_state",),
+        "a changed database is mistaken for the original snapshot",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "_require(\"owner\" not in entry or entry[\"owner\"] == owner, \"conflicting owner\")",
+        "_require(True, \"conflicting owner\")",
+        ("tests.unit.test_upgrade_state",),
+        "a conflicting migration map can replace an existing tenant",
+    ),
     Mutant(
         "src/ai_assistant/llm/local_gateway.py",
         "remaining < 0 or images > 8",
@@ -2044,12 +2094,10 @@ MUTANTS: tuple[Mutant, ...] = (
     ),
     Mutant(
         "src/ai_assistant/adapters/persistence/storage_crypto.py",
-        "    if local_default and os_key_protection_available():\n"
-        "        _replace_key_file(path, protect_local_key(key))",
-        "    if False:\n"
-        "        _replace_key_file(path, protect_local_key(key))",
+        "    if local_default and os_key_protection_available():",
+        "    if False:",
         ("tests.unit.test_storage_crypto",),
-        "a legacy plaintext Windows desktop key is used without being migrated to DPAPI",
+        "a raw Windows desktop key is accepted without DPAPI protection",
     ),
     Mutant(
         "src/ai_assistant/adapters/persistence/key_custody.py",
@@ -2307,7 +2355,7 @@ MUTANTS: tuple[Mutant, ...] = (
     ),
     Mutant(
         "src/ai_assistant/tools/tool_contract.py",
-        "    if override is None and canonical not in READ_ONLY_TOOLS:",
+        "    if override is None and name not in READ_ONLY_TOOLS:",
         "    if False:",
         ("tests.unit.test_tool_contract",),
         "an unknown tool silently receives the read-only default instead of "
@@ -2610,18 +2658,18 @@ MUTANTS: tuple[Mutant, ...] = (
     ),
     Mutant(
         "src/ai_assistant/adapters/a2a_client.py",
-        "def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:\n        # The parameters are the handler contract; none of them are read here.\n        return None",
-        "def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:\n        return super().redirect_request(req, fp, code, msg, headers, newurl)",
+        "_OPENER = build_opener(NoRedirect())",
+        "_OPENER = build_opener()",
         ("tests.unit.test_a2a_client", "tests.unit.test_a2a_protocol_guards"),
         "A2A redirects followed (SSRF behind the endpoint allowlist) — on the "
         "dispatch leg and on the discovery leg, which share one opener",
     ),
     Mutant(
         "src/ai_assistant/settings.py",
-        '        or values.get("AI_A2A_TOKEN", "").strip()\n',
-        '        or ""\n',
+        '    return values.get("AI_A2A_OUTBOUND_TOKEN", "").strip()',
+        '    return values.get("AI_A2A_TOKEN", "").strip()',
         ("tests.unit.test_settings",),
-        "the documented single-token A2A configuration is not propagated to egress",
+        "an inbound A2A credential is forwarded to another deployment",
     ),
     Mutant(
         "src/ai_assistant/adapters/a2a_client.py",
@@ -2732,11 +2780,10 @@ MUTANTS: tuple[Mutant, ...] = (
     ),
     Mutant(
         "src/ai_assistant/adapters/persistence/sqlite_store.py",
-        "if require_sealed and not cipher.is_sealed(value):",
+        "if not cipher.is_sealed(value):",
         "if False:",
         ("tests.unit.test_sqlite_store_crypto",),
-        "an unsealed column served as authentic (AEAD downgrade: a "
-        "substituted plaintext column is accepted instead of rejected)",
+        "the task store passes unsealed content to the injected cipher",
     ),
     Mutant(
         "src/ai_assistant/domain/governance.py",
@@ -3111,8 +3158,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "                elif not is_sealed(raw):",
         "                elif False:",
         ("tests.unit.test_pending_store_crypto",),
-        "a plaintext pending-action file is accepted (the attacker's own "
-        "pending approval is served to the user)",
+        "the pending store skips its explicit plaintext rejection and offline recovery guidance",
     ),
     Mutant(
         "scripts/migrate_state_row_binding.py",
@@ -3301,20 +3347,18 @@ MUTANTS: tuple[Mutant, ...] = (
         "(a failed command is reported as a success)",
     ),
     Mutant(
-        "src/ai_assistant/ports.py",
-        '    return "since" in parameters',
-        "    return True",
-        ("tests.unit.test_task_lifecycle_guards",),
-        "every store is assumed to accept the event cursor (a store that does "
-        "not is called with a keyword it does not know)",
+        "src/ai_assistant/adapters/a2a_client.py",
+        '"contextId": context_id,',
+        '"contextId": None,',
+        ("tests.unit.test_a2a_http_router",),
+        "a remote submission loses the caller's conversation",
     ),
     Mutant(
         "src/ai_assistant/application/tasks.py",
-        "        if store_supports_cursor(store_events):",
-        "        if False:",
+        "return tuple(self._store.events(task_id, since=since))",
+        "return tuple(self._store.events(task_id, since=0))",
         ("tests.unit.test_task_lifecycle_guards",),
-        "the event cursor is never asked for (the whole log is re-read on "
-        "every tick)",
+        "the event cursor is ignored on subsequent reads",
     ),
     Mutant(
         "src/ai_assistant/adapters/http/chat_routes.py",
@@ -3374,7 +3418,7 @@ MUTANTS: tuple[Mutant, ...] = (
     # ── One catalogue, one policy: plugin tools and fail-closed bridges ──────
     Mutant(
         "src/ai_assistant/bootstrap/container.py",
-        "    if name != raw_name:",
+        "    if name in RETIRED_TOOL_NAMES:",
         "    if False:",
         ("tests.unit.test_gateway_bootstrap_guards",),
         "an alias is converted into an execution spec, so one desktop action "
@@ -3551,7 +3595,7 @@ MUTANTS: tuple[Mutant, ...] = (
     ),
     Mutant(
         "src/ai_assistant/adapters/mcp.py",
-        "    if canonical_tool_name(str(spec.name)) != spec.name:\n        return False",
+        "    if spec.name in RETIRED_TOOL_NAMES:\n        return False",
         "    if False:\n        return False",
         ("tests.unit.test_mcp_adapter",),
         "an alias is advertised as a second MCP tool with no execution policy",
@@ -5310,11 +5354,9 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "src/ai_assistant/adapters/a2a_protocol.py",
         "        remote = self.find_remote(specialist_id)",
-        "        if not a2a_available():\n"
-        "            return {\"source\": \"remote\", \"status\": \"unavailable\"}\n"
-        "        remote = self.find_remote(specialist_id)",
+        "        remote = None",
         ("tests.unit.test_a2a_http_router",),
-        "a second legacy availability switch disables the built-in A2A transport",
+        "a configured remote specialist becomes unavailable",
     ),
     Mutant(
         "tests/integration/test_architecture_boundaries.py",
@@ -5537,7 +5579,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "an outbound Telegram failure escapes the delivery boundary",
     ),
     Mutant(
-        "src/ai_assistant/adapters/telegram.py",
+        "src/ai_assistant/adapters/http_policy.py",
         "    def redirect_request(\n"
         "        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str,\n"
         "    ) -> None:\n"
@@ -6106,7 +6148,7 @@ MUTANTS: tuple[Mutant, ...] = (
     ),
     # ── ADR 0065 follow-up: Telegram 429 retry_after handling ────────────────
     Mutant(
-        "src/ai_assistant/adapters/telegram.py",
+        "src/ai_assistant/adapters/http_policy.py",
         "        if isinstance(value, bool):\n"
         "            return None",
         "        if False:\n"
@@ -6115,7 +6157,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "a boolean retry_after is accepted as a numeric delay",
     ),
     Mutant(
-        "src/ai_assistant/adapters/telegram.py",
+        "src/ai_assistant/adapters/http_policy.py",
         "        try:\n"
         "            seconds = float(value)  # type: ignore[arg-type]\n"
         "        except (TypeError, ValueError):\n"
@@ -6128,14 +6170,14 @@ MUTANTS: tuple[Mutant, ...] = (
         "a non-numeric retry_after escapes the parser instead of falling back",
     ),
     Mutant(
-        "src/ai_assistant/adapters/telegram.py",
+        "src/ai_assistant/adapters/http_policy.py",
         "        if not math.isfinite(seconds) or seconds <= 0.0:",
         "        if not math.isfinite(seconds):",
         ("tests.unit.test_telegram_notifications",),
         "a zero or negative retry_after is accepted",
     ),
     Mutant(
-        "src/ai_assistant/adapters/telegram.py",
+        "src/ai_assistant/adapters/http_policy.py",
         "        if not math.isfinite(seconds) or seconds <= 0.0:",
         "        if not math.isfinite(seconds) and seconds <= 0.0:",
         ("tests.unit.test_telegram_notifications",),
@@ -6207,7 +6249,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "a 429 without a usable retry delay retries immediately",
     ),
     Mutant(
-        "src/ai_assistant/adapters/telegram.py",
+        "src/ai_assistant/adapters/http_policy.py",
         "        with self._lock:\n"
         "            self._rate_limited_until = max(self._rate_limited_until, until)",
         "        with self._lock:\n"
@@ -6216,7 +6258,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "a shorter retry_after shortens the existing cooldown",
     ),
     Mutant(
-        "src/ai_assistant/adapters/telegram.py",
+        "src/ai_assistant/adapters/http_policy.py",
         "        return max(0.0, remaining)",
         "        return remaining",
         ("tests.unit.test_telegram_notifications",),
@@ -6821,15 +6863,9 @@ MUTANTS: tuple[Mutant, ...] = (
     ),
     # ── Slack notifications and multi-channel fan-out (ADR 0067) ────────────
     Mutant(
-        "src/ai_assistant/adapters/slack.py",
-        "    def redirect_request(\n"
-        "        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str,\n"
-        "    ) -> None:\n"
-        "        return None",
-        "    def redirect_request(\n"
-        "        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str,\n"
-        "    ) -> Any:\n"
-        "        return req",
+        "src/ai_assistant/adapters/http_policy.py",
+        "self._open = open_request or build_opener(NoRedirect()).open",
+        "self._open = open_request or build_opener().open",
         ("tests.unit.test_slack_notifications",),
         "Slack adapter follows redirects with the bearer token",
     ),

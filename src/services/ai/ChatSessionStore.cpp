@@ -8,8 +8,8 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QJsonParseError>
 #include <QSaveFile>
+#include <QSet>
 #include <QUuid>
 
 namespace ChatSessionStore {
@@ -67,47 +67,42 @@ void save(const QList<ChatSession> &sessions, const QString &username,
     }
 }
 
-QList<ChatSession> load(const QString &username, const QString &configFilePath)
+std::optional<QList<ChatSession>> load(const QString &username, const QString &configFilePath)
 {
     QList<ChatSession> sessions;
     QFile file(sessionsPath(username, configFilePath));
-    if (!file.open(QIODevice::ReadOnly)) return sessions;
-
+    if (!file.exists()) return sessions;
+    if (!file.open(QIODevice::ReadOnly)) return std::nullopt;
     const QByteArray raw = file.readAll();
-    file.close();
-
-    // The payload is sealed with the OS vault. A history written before the
-    // vault existed is plain JSON and passes through decrypt() unchanged, so
-    // it still loads and is re-sealed by the next save().
+    if (file.error() != QFileDevice::NoError) return std::nullopt;
     const QString plain = SecretVault::decrypt(QString::fromUtf8(raw));
-    // An empty answer is the vault's "cannot be unsealed" signal (a blob
-    // from another user/machine): report no sessions instead of parsing
-    // garbage. An empty file is simply empty.
-    if (plain.isEmpty()) {
-        if (!raw.isEmpty())
-            qWarning() << "ChatSessionStore: chat history could not be decrypted.";
-        return sessions;
+    const QJsonDocument document = QJsonDocument::fromJson(plain.toUtf8());
+    if (!document.isArray()) {
+        qWarning() << "ChatSessionStore: unreadable history, saving disabled until recovery.";
+        return std::nullopt;
     }
 
-    QJsonParseError parseError{};
-    const QJsonDocument document = QJsonDocument::fromJson(plain.toUtf8(), &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isArray()) {
-        qWarning() << "ChatSessionStore: chat history is not a valid session list.";
-        return sessions;
-    }
-
+    QSet<QString> ids;
     const QJsonArray sessionArray = document.array();
     for (const auto &value : sessionArray) {
         const QJsonObject sessionObject = value.toObject();
         ChatSession session;
         session.id = sessionObject["id"].toString();
+        if (session.id.isEmpty() || ids.contains(session.id) || !sessionObject["messages"].isArray())
+            return std::nullopt;
+        ids.insert(session.id);
         session.title = sessionObject["title"].toString();
         session.createdAt = QDateTime::fromString(sessionObject["createdAt"].toString(), Qt::ISODate);
         session.titleIsDefault = sessionObject["titleIsDefault"].toBool();
         for (const auto &message : sessionObject["messages"].toArray()) {
-            // The typed message is built from the wire format — the file on
-            // disk keeps exactly the shape it had before the DTO existed.
-            session.messages.append(ChatMessage::fromJson(message.toObject()));
+            const auto object = message.toObject();
+            const auto parsed = ChatMessage::fromJson(object);
+            if (object["role"] != parsed.roleName() || !object["content"].isString()
+                || (object.contains("attachments") && !object["attachments"].isArray()))
+                return std::nullopt;
+            for (const auto &item : object["attachments"].toArray())
+                if (!item.isString()) return std::nullopt;
+            session.messages.append(parsed);
         }
         sessions.append(session);
     }

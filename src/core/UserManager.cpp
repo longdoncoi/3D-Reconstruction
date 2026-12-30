@@ -20,11 +20,6 @@ QString notAuthorizedMessage() {
 }
 } // namespace
 
-UserManager *UserManager::instance() {
-    static UserManager instance;
-    return &instance;
-}
-
 UserManager::UserManager(QObject *parent) : QObject(parent) {}
 
 bool UserManager::isLoggedIn() const { std::shared_lock lock(m_mutex); return !m_currentUsername.isEmpty(); }
@@ -83,9 +78,6 @@ bool UserManager::loadConfig(const QString &configPath) {
     m_accounts.attachSettings(m_settings);
     m_licenseLedger.attachSettings(m_settings);
     m_userSettings.attachSettings(m_settings);
-    // Legacy plaintext secrets (SMTP password, per-user API keys) are sealed
-    // into the protected namespace on load — the plaintext copy is retired.
-    m_userSettings.migrateLegacySecrets();
     // A new configuration invalidates every outstanding reset proof.
     m_authorizedResets.clear();
     // ...and the session: the account database it was established against no
@@ -128,12 +120,6 @@ bool UserManager::login(const QString &usernameOrEmail, const QString &password,
         errorMsg = "Mật khẩu không đúng.";
         if (code) *code = AuthError::WrongPassword;
         return false;
-    }
-    // Transparent upgrade: rehash legacy hashes to the PBKDF2 format once the
-    // plaintext password has been proven correct.
-    if (!CryptoUtils::isModernPasswordHash(storedHash)) {
-        m_accounts.setPasswordHash(foundUsername, CryptoUtils::hashPassword(password));
-        if (m_settings) { m_accounts.save(); m_settings->sync(); }
     }
     m_currentUsername = foundUsername;
     if (m_settings) {

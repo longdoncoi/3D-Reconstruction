@@ -14,15 +14,14 @@ Key management is explicit and fail-closed:
   file fails startup; it never silently generates a replacement.
 * Otherwise one random key is generated at
   :func:`ai_assistant.settings.storage_key_location` (outside
-  ``APP_DATA_DIR``). Windows stores only a user-scope DPAPI envelope; a legacy
-  plaintext key is atomically migrated before use. POSIX uses owner-only
+  ``APP_DATA_DIR``). Windows requires a user-scope DPAPI envelope. Run
+  scripts/upgrade_state.py offline before starting with an older profile. POSIX uses owner-only
   permissions because it has no standard-library OS keyring backend.
 
 Format: ``enc:v1:<url-safe base64(nonce || ciphertext)>``. The 96-bit nonce is
 random per field and the field name is included as associated data, so a
-ciphertext moved to a different column fails authentication. Legacy plaintext
-values are returned unchanged by :meth:`AesGcmFieldCipher.open`; the stores
-re-seal them during their schema migration.
+ciphertext moved to a different column fails authentication. Unsealed text is
+rejected. Only an explicit offline migration may accept older records.
 
 Whole binary artifacts (the RAG index, the chunk corpus, the BM25 model) use
 the same AEAD through :meth:`AesGcmFieldCipher.seal_bytes`, which keeps the
@@ -118,7 +117,8 @@ class AesGcmFieldCipher:
 
     def open(self, value: str, *, context: str) -> str:
         if not is_sealed(value):
-            return value
+            message = f"{context} requires an encrypted envelope"
+            raise StorageDecryptionError(message)
         try:
             raw = base64.b64decode(
                 value[len(SEALED_PREFIX):].encode("ascii"),
@@ -163,8 +163,7 @@ class AesGcmFieldCipher:
     def open_bytes(self, value: bytes, *, context: str) -> bytes:
         """Return the plaintext bytes; refuse anything that is not sealed.
 
-        Unlike the text form there is no "legacy plaintext" escape hatch: the
-        binary artifacts are whole files, so an unsealed file is either a
+        Binary artifacts are whole files, so an unsealed file is either a
         cache from before encryption was enabled or a planted file. Both are
         a miss, never a value to unpickle.
         """
@@ -249,10 +248,10 @@ def reseal_text(
     or it is bound to a third key, and then ``new.open`` raises and the
     caller aborts (fail closed, ADR 0030).
 
-    Legacy plaintext is not bound to any key: it is opened unchanged by
-    ``old.open`` and sealed under ``new``, so a re-key leaves no readable
-    value behind.
+    Only an explicit offline re-key may seal pre-encryption records.
     """
+    if not is_sealed(value):
+        return new.seal(value, context=context), True
     try:
         plaintext = old.open(value, context=context)
     except StorageDecryptionError:
@@ -300,10 +299,10 @@ def _read_key_file(path: Path, *, local_default: bool) -> bytes:
     stripped = text.strip()
     if stripped.startswith(DPAPI_PREFIX):
         return unprotect_local_key(stripped)
-    key = _decode_key(text, source=str(path))
     if local_default and os_key_protection_available():
-        _replace_key_file(path, protect_local_key(key))
-    return key
+        message = "default Windows storage key requires offline DPAPI upgrade"
+        raise StorageKeyError(message)
+    return _decode_key(text, source=str(path))
 
 
 def _create_key_file(path: Path, key: bytes, *, protect: bool) -> bool:
@@ -329,31 +328,6 @@ def _create_key_file(path: Path, key: bytes, *, protect: bool) -> bool:
         os.close(descriptor)
     _fsync_directory(path.parent)
     return True
-
-
-def _replace_key_file(path: Path, text: str) -> None:
-    """Atomically replace a legacy local key with an OS-protected envelope."""
-    temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
-    payload = f"{text}\n".encode("ascii")
-    descriptor = -1
-    try:
-        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        os.write(descriptor, payload)
-        os.fsync(descriptor)
-        os.close(descriptor)
-        descriptor = -1
-        os.replace(temporary, path)
-        _fsync_directory(path.parent)
-    except OSError as error:
-        message = f"cannot migrate local at-rest key to OS protection: {error}"
-        raise StorageKeyError(message) from error
-    finally:
-        if descriptor >= 0:
-            os.close(descriptor)
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
 
 
 def _fsync_directory(directory: Path) -> None:

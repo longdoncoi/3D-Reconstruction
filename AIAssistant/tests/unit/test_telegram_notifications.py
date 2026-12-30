@@ -19,11 +19,11 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs
 
+from ai_assistant.adapters.http_policy import NoRedirect
 from ai_assistant.adapters.telegram import (
     _MAX_RESPONSE_BYTES,
     TELEGRAM_API_BASE,
     TelegramClient,
-    _NoRedirect,
     _redact,
 )
 from ai_assistant.agents.approval_service import ApprovalService
@@ -413,7 +413,7 @@ class TelegramClientTests(unittest.TestCase):
         client = TelegramClient(self._settings())
         self.assertTrue(callable(client._open))
         request = object()
-        self.assertIsNone(_NoRedirect().redirect_request(
+        self.assertIsNone(NoRedirect().redirect_request(
             request, None, 302, "", None, "https://other.example",
         ))
         self.assertEqual(_redact("prefix SECRET suffix", "SECRET"), "prefix *** suffix")
@@ -1594,6 +1594,7 @@ class ServiceNotificationTests(unittest.TestCase):
 
     def _ui_action(self, **overrides) -> dict:
         action = {
+            "owner": "desktop",
             "ui_ack": True,
             "params": {"action": "admin.change_avatar"},
             "task": "change avatar",

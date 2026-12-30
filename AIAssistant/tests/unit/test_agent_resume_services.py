@@ -69,6 +69,7 @@ def _approval_action(**over) -> dict:
     state = Harness([label], needs_approval=lambda _: True).turn()
     pending = state["pending_tool"]
     action = {
+        "owner": DEFAULT_MEMORY_OWNER,
         "tool": pending["tool"], "params": pending["params"],
         "session_id": "sess-1", "task": label, "messages": [], "steps": state["steps"],
         "iteration": 2, "temperature": 0.3, "approval_scope": "scope-1",
@@ -80,6 +81,7 @@ def _approval_action(**over) -> dict:
 
 def _ui_action(**over) -> dict:
     action = {
+        "owner": DEFAULT_MEMORY_OWNER,
         "ui_ack": True,
         "params": {"action": VALID_ACTION},
         "task": "change avatar",
@@ -381,20 +383,17 @@ class ApprovalExecutionTests(_ServiceFixture):
         self.assertEqual(out["status"], "completed")
         self.assertEqual([record["owner"] for record in memory_store.added], ["tenant-a"])
 
-    def test_a_legacy_action_without_an_owner_uses_the_desktop_namespace(self) -> None:
-        """An entry parked before ownership existed must still resume and be
-        remembered, not crash on a missing key or write to an empty owner."""
+    def test_an_unowned_action_cannot_spend_a_grant(self) -> None:
         gateway = MagicMock()
-        gateway.execute_approved.return_value = {"ok": True}
-        self.store["a-1"] = _approval_action()
-        memory, memory_store = _memory()
-        out = self._service(
-            gateway, graph=False, memory_service=memory,
-        ).approve(AgentApproveRequest(action_id="a-1", approved=True, session_id="sess-1"))
-        self.assertEqual(out["status"], "completed")
-        self.assertEqual(
-            [record["owner"] for record in memory_store.added], [DEFAULT_MEMORY_OWNER],
-        )
+        action = _approval_action()
+        del action["owner"]
+        self.store["a-1"] = action
+        with self.assertRaisesRegex(AuthorizationError, "verified owner"):
+            self._service(gateway).approve(AgentApproveRequest(
+                action_id="a-1", approved=True, session_id="sess-1",
+            ))
+        self.assertEqual(self.store["a-1"], action)
+        gateway.execute_approved.assert_not_called()
 
 
 class UIActionServiceTests(_ServiceFixture):
@@ -425,6 +424,16 @@ class UIActionServiceTests(_ServiceFixture):
             self._service().ui_action_result(
                 AgentUiActionResultRequest(session_id="sess-2", request_id="ghost", success=True)
             )
+
+    def test_blank_owner_cannot_resume_a_desktop_run(self) -> None:
+        for invalid in (None, 17, "", " "):
+            action = _ui_action(owner=invalid)
+            self.store["r-1"] = action
+            with self.assertRaisesRegex(AuthorizationError, "verified owner"):
+                self._service().ui_action_result(
+                    AgentUiActionResultRequest(session_id="sess-2", request_id="r-1", success=True)
+                )
+            self.assertEqual(self.store["r-1"], action)
 
     def test_request_without_ui_ack_is_rejected(self) -> None:
         self.store["r-1"] = _ui_action(ui_ack=False)

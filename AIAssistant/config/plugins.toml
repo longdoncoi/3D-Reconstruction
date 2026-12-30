@@ -1,2 +1,2 @@
 [plugins]
-enabled = ["builtin.legacy-tools"]
+enabled = ["builtin.tools"]

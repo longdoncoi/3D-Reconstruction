@@ -96,7 +96,7 @@ class CheckpointCleanupTests(unittest.TestCase):
         # It asked about exactly this path, got "no", and stopped there.
         exists.assert_called_once_with(missing)
 
-    def test_checkpoint_path_resolution_covers_defaults_and_legacy_extensions(self) -> None:
+    def test_checkpoint_path_resolution_does_not_substitute_extensions(self) -> None:
         self.assertEqual(_resolve_checkpoint_path(""), "Cache/checkpoint.sql")
 
         with tempfile.TemporaryDirectory(dir=".") as directory:
@@ -107,14 +107,14 @@ class CheckpointCleanupTests(unittest.TestCase):
             sql_path.write_text("", encoding="utf-8")
             self.assertEqual(
                 Path(_resolve_checkpoint_path(str(sql_path.with_suffix(".sqlite")))),
-                sql_path,
+                sql_path.with_suffix(".sqlite"),
             )
 
             sqlite_path = relative_root / "from-sqlite.sqlite"
             sqlite_path.write_text("", encoding="utf-8")
             self.assertEqual(
                 Path(_resolve_checkpoint_path(str(sqlite_path.with_suffix(".sql")))),
-                sqlite_path,
+                sqlite_path.with_suffix(".sql"),
             )
 
             existing = relative_root / "existing.sql"

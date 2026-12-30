@@ -180,6 +180,26 @@ def _fsync_dir(directory: Path) -> None:
         os.close(fd)
 
 
+@contextlib.contextmanager
+def _atomic_output(path: Path, operation: str) -> Iterator[int]:
+    """Publish only after the caller has closed its stream and the file is durable."""
+    tmp_name = ""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+        try:
+            yield handle
+            os.fsync(handle)
+        finally:
+            os.close(handle)
+        os.replace(tmp_name, path)
+        _fsync_dir(path.parent)
+    except OSError as exc:
+        raise StorageError(f"Cannot {operation} {path}: {exc}") from exc
+    finally:
+        _discard_temp(tmp_name)
+
+
 def atomic_write_text(path: Path, text: str, *, encoding: str = "utf-8", newline: str = "\n") -> Path:
     """Write ``text`` to ``path`` atomically (temp file in the target directory + rename).
 
@@ -194,20 +214,9 @@ def atomic_write_text(path: Path, text: str, *, encoding: str = "utf-8", newline
     carries provenance is one this run could not write, not a pipeline bug.
     """
 
-    tmp_name = ""
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        handle, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
-        with os.fdopen(handle, "w", encoding=encoding, newline=newline) as stream:
+    with _atomic_output(path, "write") as handle:
+        with os.fdopen(handle, "w", encoding=encoding, newline=newline, closefd=False) as stream:
             stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(tmp_name, path)
-        _fsync_dir(path.parent)
-    except OSError as exc:
-        raise StorageError(f"Cannot write {path}: {exc}") from exc
-    finally:
-        _discard_temp(tmp_name)
     return path
 
 
@@ -243,23 +252,9 @@ def atomic_copy(src: Path, dst: Path) -> Path:
     Windows sharing violation, a full disk).
     """
 
-    tmp_name = ""
-    with src.open("rb") as source:
-        try:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            handle, tmp_name = tempfile.mkstemp(dir=str(dst.parent), prefix=f".{dst.name}.", suffix=".tmp")
-            # Copy and fsync through the mkstemp descriptor: on Windows reopening
-            # the temp path would fail (mkstemp marks the file delete-on-close).
-            with os.fdopen(handle, "wb") as stream:
-                shutil.copyfileobj(source, stream)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(tmp_name, dst)
-            _fsync_dir(dst.parent)
-        except OSError as exc:
-            raise StorageError(f"Cannot publish {dst}: {exc}") from exc
-        finally:
-            _discard_temp(tmp_name)
+    with src.open("rb") as source, _atomic_output(dst, "publish") as handle:
+        with os.fdopen(handle, "wb", closefd=False) as stream:
+            shutil.copyfileobj(source, stream)
     return dst
 
 

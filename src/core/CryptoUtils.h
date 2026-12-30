@@ -19,13 +19,13 @@ namespace CryptoUtils {
 /// Hash a password in the versioned `pbkdf2$<iterations>$<salt>$<digest>` form.
 APP_EXPORT QString hashPassword(const QString &password);
 
-/// Verify a password against a PBKDF2 hash or a legacy bare SHA-256 hash.
+/// Verify a password against a PBKDF2 hash.
 APP_EXPORT bool verifyPassword(const QString &password, const QString &storedHash);
 
-/// True when the stored value is the current PBKDF2 format (not legacy SHA-256).
+/// True when the stored value is the current PBKDF2 format.
 APP_EXPORT bool isModernPasswordHash(const QString &storedHash);
 
-/// Lowercase SHA-256 hex; used for legacy credentials and opaque INI buckets.
+/// Lowercase SHA-256 hex for opaque INI buckets.
 APP_EXPORT QString sha256Hex(const QString &value);
 
 /// Compare two byte strings without an early exit on the first mismatch.

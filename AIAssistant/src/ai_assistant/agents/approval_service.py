@@ -16,7 +16,6 @@ from typing import Any
 
 from ..domain.approvals import approval_fingerprint, issue_grant_pair
 from ..domain.errors import AuthorizationError, NotFoundError
-from ..domain.memory import DEFAULT_MEMORY_OWNER
 from ..domain.notifications import NotificationStatus
 from ..observability import record_approval, record_tool
 from ..observability.tracing import attach_inbound_traceparent
@@ -47,7 +46,7 @@ class ApprovalService(ContextService):
 
         action_id = request.action_id
         with self._ctx.pending_lock:
-            action = self._ctx.pending_actions.pop(action_id, None)
+            action = self._take_pending(action_id)
             if action is not None and action.get("ui_ack"):
                 self._ctx.pending_actions[action_id] = action
                 action = None
@@ -126,10 +125,7 @@ class ApprovalService(ContextService):
     def _approved(self, action: dict[str, Any]) -> dict[str, Any]:
         tool_name = action["tool"]
         tool_params = action["params"]
-        # The parked action carries the owner of the run that parked it; a
-        # legacy entry (written before ownership existed) falls back to the
-        # desktop default rather than to an empty namespace (ADR 0043).
-        owner = action.get("owner", DEFAULT_MEMORY_OWNER)
+        owner = action["owner"]
         fingerprint = approval_fingerprint(tool_name, tool_params)
         # One approval authorises exactly two single-use grants, both bound to
         # this invocation (minted by the shared domain policy): one for the

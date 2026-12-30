@@ -663,7 +663,7 @@ class OptionalProtocolTests(unittest.TestCase):
             tasks=object(),
             plugins=object(),
         )
-        with patch("ai_assistant.adapters.a2a.build_a2a_router", return_value="router") as mock_build, \
+        with patch("ai_assistant.adapters.a2a_router.build_a2a_router", return_value="router") as mock_build, \
                 patch.object(server, "agent_bind_host", return_value=bind_host), \
                 patch.object(server, "logger") as mock_logger:
             server._register_optional_protocols(

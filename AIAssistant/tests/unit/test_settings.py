@@ -71,7 +71,7 @@ class ArchitectureSettingsTests(unittest.TestCase):
             self.assertTrue(settings.enable_a2a)
             self.assertFalse(settings.allow_remote_a2a)
             self.assertFalse(settings.trusted_a2a_endpoints)
-            self.assertEqual(settings.allowed_plugins, frozenset({"builtin.legacy-tools"}))
+            self.assertEqual(settings.allowed_plugins, frozenset({"builtin.tools"}))
             self.assertEqual(settings.allowed_origins, ())
             self.assertEqual(settings.capability_scopes, {})
             # ADR 0032: the docs surface is opt-in, never on by default.
@@ -160,7 +160,7 @@ chat = ["read", "write"]
 allowed_origins = ["http://localhost"]
 
 [plugins]
-enabled = ["builtin.legacy-tools", "custom.tools"]
+enabled = ["builtin.tools", "custom.tools"]
 """)
             # Tables are merged per top-level key, so the profile file owns
             # the entire ``[runtime]`` table.
@@ -504,7 +504,7 @@ class EnvironmentOwnerAccessorTests(unittest.TestCase):
         self.assertEqual(tokens.agent, "")
         self.assertEqual(tokens.mcp, "")
 
-    def test_a2a_outbound_token_is_distinct_with_single_token_fallback(self) -> None:
+    def test_a2a_outbound_token_never_reuses_an_inbound_token(self) -> None:
         self.assertEqual(
             a2a_outbound_token({
                 "AI_A2A_TOKEN": " inbound ",
@@ -512,7 +512,7 @@ class EnvironmentOwnerAccessorTests(unittest.TestCase):
             }),
             "peer",
         )
-        self.assertEqual(a2a_outbound_token({"AI_A2A_TOKEN": " shared "}), "shared")
+        self.assertEqual(a2a_outbound_token({"AI_A2A_TOKEN": " shared "}), "")
         self.assertEqual(a2a_outbound_token({}), "")
 
     def test_plaintext_a2a_transport_requires_an_explicit_override(self) -> None:

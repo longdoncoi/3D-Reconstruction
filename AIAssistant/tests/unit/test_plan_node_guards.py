@@ -64,6 +64,11 @@ class ActionSequenceTests(unittest.TestCase):
         self.assertFalse(error)
         self.assertEqual([a["params"] for a in actions], [{"action": "language.change", "language": "en"}])
 
+        for request, language in (("Đổi sang tiếng Việt", "vi"), ("Chuyển sang tiếng Anh", "en")):
+            actions, error = compile_request(request, self.fail)
+            self.assertFalse(error)
+            self.assertEqual([a["params"] for a in actions], [{"action": "language.change", "language": language}])
+
         actions, error = compile_request("Chạy giúp tôi quy trình tái tạo 3D từ ảnh", self.fail)
         self.assertFalse(error)
         self.assertEqual([a["params"]["action"] for a in actions], [

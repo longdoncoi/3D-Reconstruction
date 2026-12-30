@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from ai_assistant.adapters.a2a import build_a2a_router
+from ai_assistant.adapters.a2a_router import build_a2a_router
 from ai_assistant.adapters.http.security import TransportPolicy
 from ai_assistant.adapters.orchestration import DeterministicAgentOrchestrator
 from ai_assistant.adapters.persistence import SqliteTaskStore
@@ -121,7 +121,7 @@ class PlatformArchitectureTests(unittest.TestCase):
                 card = client.get("/.well-known/agent.json")
                 self.assertEqual(card.status_code, 200)
                 self.assertEqual(card.json()["protocolVersion"], "0.3")
-                response = client.post("/a2a/tasks/send", json={
+                response = client.post("/message:send", json={
                     "capability": "supervisor",
                     "message": {"role": "user", "parts": [{"kind": "text", "text": "hello"}]},
                 })
@@ -129,12 +129,12 @@ class PlatformArchitectureTests(unittest.TestCase):
                 task_id = response.json()["task"]["id"]
                 deadline = time.monotonic() + 2
                 while time.monotonic() < deadline:
-                    state = client.get(f"/a2a/tasks/{task_id}").json()["task"]["status"]["state"]
+                    state = client.get(f"/tasks/{task_id}").json()["task"]["status"]["state"]
                     if state == TaskStatus.COMPLETED:
                         break
                     time.sleep(0.01)
                 self.assertEqual(state, TaskStatus.COMPLETED)
-                self.assertEqual(len(client.get("/a2a/tasks").json()["tasks"]), 1)
+                self.assertEqual(len(client.get("/tasks").json()["tasks"]), 1)
             service.close()
 
     def test_current_a2a_rest_contract_and_redacted_pause(self):

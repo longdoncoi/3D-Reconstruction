@@ -19,7 +19,7 @@
  *   library, a library that does not implement IPlugin),
  * - the dependency resolver's wiring diagnostics (an empty plugin name, a
  *   duplicated name, a dependency that is not loaded),
- * - the per-user settings fallback to a legacy plaintext preference.
+ * - the separation between settings and secrets.
  */
 class TestGuardBranches : public QObject {
     Q_OBJECT
@@ -30,7 +30,7 @@ private slots:
     void resolverReportsAnEmptyPluginName();
     void resolverReportsADuplicatedPluginName();
     void resolverReportsAMissingDependency();
-    void userSettingsFallBackToALegacyPlaintextPreference();
+    void aPreferenceCannotSupplyASecret();
 };
 
 void TestGuardBranches::pluginHostReportsAFileThatIsNotALibrary()
@@ -120,7 +120,7 @@ void TestGuardBranches::resolverReportsAMissingDependency()
              qPrintable(result.issues.first().message));
 }
 
-void TestGuardBranches::userSettingsFallBackToALegacyPlaintextPreference()
+void TestGuardBranches::aPreferenceCannotSupplyASecret()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -134,7 +134,8 @@ void TestGuardBranches::userSettingsFallBackToALegacyPlaintextPreference()
     UserSettingsStore store;
     store.attachSettings(&settings);
 
-    QCOMPARE(store.getUserSecret(QStringLiteral("alice"), QStringLiteral("theme")),
+    QVERIFY(store.getUserSecret("alice", "theme").isEmpty());
+    QCOMPARE(store.getUserPref(QStringLiteral("alice"), QStringLiteral("theme")),
              QStringLiteral("dark"));
     // An unknown key still returns the caller's default.
     QCOMPARE(store.getUserSecret(QStringLiteral("alice"), QStringLiteral("nope"),

@@ -23,7 +23,7 @@ from ..tools.tool_contract import RUNTIME_UNCONFIGURED_RESULT
 #: *derived* from the scopes (``principal_for``) rather than written by hand,
 #: so the two can never disagree.
 _LOCAL_PRINCIPAL = principal_for(
-    "legacy-local",
+    "desktop-local",
     frozenset({"project.read", "project.write", "project.execute", "desktop.action"}),
 )
 

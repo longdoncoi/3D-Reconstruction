@@ -11,16 +11,15 @@ import hashlib
 import hmac
 import json
 import logging
-import math
-import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 from urllib.error import HTTPError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request
 
+from ai_assistant.adapters.http_policy import NotificationHttpClient
 from ai_assistant.domain.notifications import (
     TABLE_HEADER,
     AgentAlert,
@@ -47,15 +46,6 @@ _USER_AGENT = "3D-Reconstruction-AIAssistant/3.0"
 _TERMINAL_STATUSES = frozenset({
     NotificationStatus.COMPLETED, NotificationStatus.CANCELLED,
 })
-
-
-class _NoRedirect(HTTPRedirectHandler):
-    """Never forward the Slack bearer token to a redirect target."""
-
-    def redirect_request(
-        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str,
-    ) -> None:
-        return None
 
 
 def _redact(text: str, secrets: Sequence[str]) -> str:
@@ -113,7 +103,7 @@ class _TrackedSlackMessage:
     recorded_at: float
 
 
-class SlackClient:
+class SlackClient(NotificationHttpClient):
     """Notification-port implementation backed by Slack's Web API.
 
     One run keeps one notification message: the first lifecycle update sends it
@@ -132,14 +122,9 @@ class SlackClient:
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._settings = settings
-        self._open = open_request or build_opener(_NoRedirect()).open
-        self._clock = clock
-        self._wall_clock = wall_clock
-        self._sleep = sleep
-        self._lock = threading.Lock()
+        super().__init__(open_request, clock, wall_clock, sleep)
         self._tracked: dict[tuple[str, str], _TrackedSlackMessage] = {}
         self._delivered_slack_summary: dict[str, str] = {}
-        self._rate_limited_until = 0.0
 
     def _target_channels(self, task_id: str) -> tuple[str, ...]:
         """Route ``slack:<configured_id>`` to that channel; broadcast otherwise."""
@@ -393,28 +378,6 @@ class SlackClient:
             "text": escape_slack_text(text),
             "mrkdwn": False,
         }, wait_for_rate_limit=wait_for_rate_limit) is not None
-
-    def _rate_limit_delay(self) -> float:
-        with self._lock:
-            remaining = self._rate_limited_until - self._clock()
-        return max(0.0, remaining)
-
-    def _defer_for_rate_limit(self, seconds: float) -> None:
-        until = self._clock() + seconds
-        with self._lock:
-            self._rate_limited_until = max(self._rate_limited_until, until)
-
-    @staticmethod
-    def _positive_seconds(value: object) -> float | None:
-        if isinstance(value, bool):
-            return None
-        try:
-            seconds = float(value)  # type: ignore[arg-type]
-        except (TypeError, ValueError):
-            return None
-        if not math.isfinite(seconds) or seconds <= 0.0:
-            return None
-        return seconds
 
     @classmethod
     def _retry_after_seconds(cls, error: HTTPError) -> float | None:

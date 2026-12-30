@@ -1,16 +1,8 @@
-"""HTTP coverage for the A2A 0.3 router and its legacy compatibility surface.
-
-``adapters/a2a_router.py`` builds every A2A endpoint (ADR 0005): the agent
-card, the 0.3 task routes that require the declared ``A2A-Version`` header,
-the pre-0.3 ``/a2a/tasks/*`` endpoints kept for existing clients, the two SSE
-streams and the JSON-RPC envelope. Route registration is grouped by surface
-(ADR 0014), and each group closes over the injected ``TaskService`` — so these
-tests drive a real FastAPI app rather than calling the helpers directly, and
-every closure body is reached end to end.
-"""
+"""Exercise A2A HTTP, status subscriptions and JSON-RPC through FastAPI."""
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import sys
 import unittest
@@ -27,8 +19,8 @@ from fastapi.testclient import TestClient
 
 from ai_assistant.adapters import a2a_protocol
 from ai_assistant.adapters.a2a_client import TrustedA2AClient
-from ai_assistant.adapters.a2a_protocol import A2ARouter, RemoteAgent, a2a_available
-from ai_assistant.adapters.a2a_router import _task_pages, build_a2a_router
+from ai_assistant.adapters.a2a_protocol import A2ARouter, RemoteAgent
+from ai_assistant.adapters.a2a_router import _task_snapshots, build_a2a_router
 from ai_assistant.adapters.http.security import TransportPolicy
 from ai_assistant.domain.errors import TaskCapacityError
 from ai_assistant.domain.security import DataClassification
@@ -65,7 +57,6 @@ class _FakeService:
 
     def __init__(self) -> None:
         self.store: dict[str, AgentTask] = {}
-        self.event_log: dict[str, list[dict]] = {}
         self.submitted: list[tuple] = []
         self.list_limits: list[int] = []
         self.capabilities = frozenset({"supervisor", "code"})
@@ -74,9 +65,8 @@ class _FakeService:
         self.at_capacity = False
         self.on_poll = None  # optional per-poll hook, used by the SSE tests
 
-    def add(self, task: AgentTask, events: list[dict] | None = None) -> AgentTask:
+    def add(self, task: AgentTask) -> AgentTask:
         self.store[task.id] = task
-        self.event_log[task.id] = list(events or [])
         return task
 
     def submit(self, capability, message, metadata=None, context_id=None, classification=None,
@@ -88,17 +78,12 @@ class _FakeService:
         return task
 
     def get(self, task_id, *, owner="default"):
+        if self.on_poll is not None:
+            self.on_poll()
         task = self.store.get(task_id)
         if task is None or task.owner != owner:
             return None
         return task
-
-    def events(self, task_id, since=0, *, owner="default"):
-        if self.get(task_id, owner=owner) is None:
-            return ()
-        if self.on_poll is not None:
-            self.on_poll()
-        return tuple(self.event_log.get(task_id, ()))[since:]
 
     def list(self, *, context_id=None, limit=100, owner="default"):
         self.list_limits.append(limit)
@@ -199,22 +184,28 @@ class AuthenticatedPeerIntegrationTests(unittest.TestCase):
         )
         with patch("ai_assistant.adapters.a2a_client.urlopen", side_effect=_bridge):
             cards = client.discover()
-            outcome = client.submit(endpoint, "supervisor", "hello")
+            outcome = client.submit(endpoint, "supervisor", "hello", context_id="conversation-42")
 
         self.assertEqual(cards[endpoint].name, "assistant")
         self.assertEqual(outcome["routing"], "remote_selected")
         self.assertEqual(outcome["task"]["status"]["state"], "submitted")
-        self.assertEqual(service.submitted[0][0], "supervisor")
+        self.assertEqual(outcome["task"]["contextId"], "conversation-42")
+        self.assertEqual(service.submitted, [("supervisor", "hello", "conversation-42")])
+        headers = {"Authorization": "Bearer shared-peer-token"}
+        task_id = outcome["task"]["id"]
+        self.assertEqual(peer.get(f"/tasks/{task_id}").status_code, 401)
+        self.assertEqual(peer.get("/tasks?contextId=other", headers=headers).json()["tasks"], [])
+        task = service.store[task_id]
+        service.store[task_id] = replace(task, status=_COMPLETE, result={"content": "answer"})
+        completed = peer.get(f"/tasks/{task_id}", headers=headers).json()["task"]
+        self.assertEqual(completed["contextId"], "conversation-42")
+        self.assertEqual(completed["status"]["state"], "completed")
+        self.assertEqual(completed["artifacts"][0]["parts"][0]["data"]["content"], "answer")
 
 
 def _send_body(text: str, *, task_id: str | None = None,
                message_context_id: str | None = None, **extra) -> dict:
-    """A ``SendMessageParams`` body.
-
-    ``taskId``/``contextId`` live on the *message*, while a bare ``context_id``
-    in ``extra`` is the top-level ``SendTaskParams`` field — the two surfaces
-    genuinely differ.
-    """
+    """Build a message with its task and conversation identifiers."""
     message: dict = {"role": "ROLE_USER", "parts": [{"kind": "text", "text": text}]}
     if task_id is not None:
         message["taskId"] = task_id
@@ -272,13 +263,26 @@ class AgentCardAndSendRoutesTests(unittest.TestCase):
             client.post("/message:send", json=body)
         self.assertEqual(service.submitted[0][1], "part one\npart two")
 
-    def test_legacy_send_task_ignores_the_version_header(self):
-        """The pre-0.3 endpoint keeps working without an ``A2A-Version`` header."""
+    def test_old_routes_and_import_are_removed(self):
+        self.assertIsNone(importlib.util.find_spec("ai_assistant.adapters.a2a"))
+        service = _FakeService()
+        service.add(_task("t1"))
+        with _client(service) as client:
+            for method, path in (("POST", "/send"), ("GET", ""), ("GET", "/t1"),
+                                 ("POST", "/t1:cancel"), ("POST", "/t1:resume"), ("GET", "/t1/events")):
+                with self.subTest(path=path):
+                    response = client.request(method, "/a2a/tasks" + path, json=_send_body("old"))
+                    self.assertEqual(response.status_code, 404)
+        self.assertEqual(service.submitted, [])
+
+    def test_misplaced_context_is_rejected_before_admission(self):
         service = _FakeService()
         with _client(service) as client:
-            response = client.post("/a2a/tasks/send", json=_send_body("legacy", context_id="c1"))
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(service.submitted[0], ("supervisor", "legacy", "c1"))
+            for body in (_send_body("old", context_id="a"), _send_body("old", contextId="a"),
+                         {"message": {"parts": [{"text": "old"}], "context_id": "a"}}):
+                self.assertEqual(client.post("/message:send", json=body).status_code, 422)
+            self.assertEqual(client.get("/tasks?context_id=old").status_code, 422)
+        self.assertEqual(service.submitted, [])
 
 
 class VersionGuardTests(unittest.TestCase):
@@ -370,12 +374,8 @@ class SubscribeStreamTests(unittest.TestCase):
 
     @staticmethod
     def _script(service: _FakeService, statuses: list[TaskStatus]) -> None:
-        """Advance the stored task through ``statuses`` once per poll.
-
-        ``events`` runs before ``get`` inside the polling loop, so the hook
-        fires on the poll that will read the next state.
-        """
-        remaining = list(statuses)
+        """Allow for the initial admission check before the status polls."""
+        remaining = [service.store["t1"].status, *statuses]
         service.on_poll = lambda: service.store.__setitem__(
             "t1",
             replace(service.store["t1"], status=remaining.pop(0) if remaining else _COMPLETE),
@@ -439,41 +439,19 @@ class SubscribeDeadlineTests(unittest.TestCase):
         service = _FakeService()
         service.add(_task("t1", status=TaskStatus.WORKING))
 
-        async def collect() -> list[tuple[list[dict], AgentTask]]:
-            pages = []
-            async for page in _task_pages(
-                service, "t1", terminal=frozenset({"completed"}), deadline_seconds=0.0,
-            ):
-                pages.append(page)
-            return pages
+        async def collect() -> list[AgentTask]:
+            return [task async for task in _task_snapshots(service, "t1", owner="default", deadline_seconds=0.0)]
 
         pages = asyncio.run(collect())
-        self.assertEqual(len(pages), 1)
-        self.assertEqual(pages[0][1].status, TaskStatus.WORKING)
+        self.assertEqual([page.status for page in pages], [TaskStatus.WORKING])
 
-    def test_a_service_without_a_cursor_falls_back_to_count_slicing(self) -> None:
-        class _CursorlessService:
-            def __init__(self) -> None:
-                self.task = _task("t1", status=TaskStatus.WORKING)
+    def test_a_vanished_task_stops_the_stream(self) -> None:
+        service = _FakeService()
 
-            def events(self, task_id: str, *, owner: str = "default") -> tuple[dict, ...]:
-                return ({"kind": "progress", "data": {"step": 1}},)
+        async def collect() -> list[AgentTask]:
+            return [task async for task in _task_snapshots(service, "missing", owner="default")]
 
-            def get(self, task_id: str, *, owner: str = "default") -> AgentTask | None:
-                return self.task if task_id == "t1" else None
-
-        service = _CursorlessService()
-
-        async def collect() -> list[tuple[list[dict], AgentTask]]:
-            return [
-                page async for page in _task_pages(
-                    service, "t1", terminal=frozenset({"completed"}), deadline_seconds=0.0,
-                )
-            ]
-
-        pages = asyncio.run(collect())
-        self.assertEqual(len(pages), 1)
-        self.assertEqual([event["kind"] for event in pages[0][0]], ["progress"])
+        self.assertEqual(asyncio.run(collect()), [])
 
 
 class SubscriberAdmissionTests(unittest.TestCase):
@@ -507,145 +485,28 @@ class SubscriberAdmissionTests(unittest.TestCase):
             headers={"Authorization": "Bearer test-token"},
         ) as client:
             self.assertTrue(limiter.try_acquire())
-            legacy = client.get("/a2a/tasks/t1/events")
-            self.assertEqual(legacy.status_code, 503)
-            self.assertEqual(legacy.headers["retry-after"], "5")
             standard = client.post("/tasks/t1:subscribe", headers={"A2A-Version": "0.3"})
             self.assertEqual(standard.status_code, 503)
+            self.assertEqual(standard.headers["retry-after"], "5")
 
             limiter.release()
             service.store["t1"] = replace(service.store["t1"], status=_COMPLETE)
-            finished = client.get("/a2a/tasks/t1/events")
+            finished = client.post("/tasks/t1:subscribe")
             self.assertEqual(finished.status_code, 200)
             self.assertEqual(limiter.active, 0)
 
 
-class LegacyRouteTests(unittest.TestCase):
-    def test_get_task(self):
-        service = _FakeService()
-        service.add(_task("t1"))
-        with _client(service) as client:
-            self.assertEqual(client.get("/a2a/tasks/t1").json()["task"]["id"], "t1")
-
-    def test_get_unknown_task_is_404(self):
-        with _client(_FakeService()) as client:
-            self.assertEqual(client.get("/a2a/tasks/missing").status_code, 404)
-
-    def test_list_tasks(self):
-        service = _FakeService()
-        service.add(_task("a"))
-        service.add(_task("b"))
-        with _client(service) as client:
-            self.assertEqual(len(client.get("/a2a/tasks").json()["tasks"]), 2)
-
-    def test_cancel_task(self):
-        service = _FakeService()
-        service.add(_task("t1", status=TaskStatus.WORKING))
-        with _client(service) as client:
-            cancelled = client.post("/a2a/tasks/t1:cancel").json()["task"]
-        self.assertEqual(_state(cancelled), "canceled")
-
-    def test_cancel_refuses_when_not_cancellable(self):
-        service = _FakeService()
-        service.add(_task("t1"))
-        service.cancellable = False
-        with _client(service) as client:
-            self.assertEqual(client.post("/a2a/tasks/t1:cancel").status_code, 409)
-
-    def test_resume_task(self):
-        service = _FakeService()
-        service.add(_task("t1", status=TaskStatus.INPUT_REQUIRED))
-        with _client(service) as client:
-            resumed = client.post("/a2a/tasks/t1:resume", json={"input": {"answer": "no"}}).json()["task"]
-        self.assertEqual(_state(resumed), "working")
-
-    def test_resume_refuses_when_not_resumable(self):
-        service = _FakeService()
-        service.add(_task("t1"))
-        service.resumable = False
-        with _client(service) as client:
-            self.assertEqual(client.post("/a2a/tasks/t1:resume", json={}).status_code, 409)
-
+class ResumeCapacityTests(unittest.TestCase):
     def test_resume_at_capacity_is_429_with_retry_after(self):
         """A parked task is resumable; capacity is a different answer (ADR 0041)."""
         service = _FakeService()
         service.add(_task("t1", status=TaskStatus.INPUT_REQUIRED))
         service.at_capacity = True
         with _client(service) as client:
-            response = client.post("/a2a/tasks/t1:resume", json={"input": {}})
+            response = client.post("/tasks/t1:resume", json={"input": {}})
         self.assertEqual(response.status_code, 429)
         self.assertEqual(response.headers["retry-after"], "1")
         self.assertIn("capacity", response.json()["detail"])
-
-    def test_legacy_resume_at_capacity_is_429(self):
-        service = _FakeService()
-        service.add(_task("t1", status=TaskStatus.INPUT_REQUIRED))
-        service.at_capacity = True
-        with _client(service) as client:
-            response = client.post("/a2a/tasks/t1:resume", json={"input": {}})
-        self.assertEqual(response.status_code, 429)
-
-    def test_events_stream_replays_the_log_then_finishes(self):
-        service = _FakeService()
-        service.add(
-            _task("t1"),
-            events=[{"kind": "progress", "step": 1}, {"kind": "progress", "step": 2}],
-        )
-        with _client(service) as client:
-            body = client.get("/a2a/tasks/t1/events").text
-        self.assertEqual(body.count("event: progress"), 2)
-        self.assertEqual(body.count("event: done"), 1)
-
-    def test_events_stream_for_an_unknown_task_is_404(self):
-        with _client(_FakeService()) as client:
-            self.assertEqual(client.get("/a2a/tasks/missing/events").status_code, 404)
-
-    def test_events_stream_polls_until_the_task_is_terminal(self):
-        """A live task replays each new batch, then the terminal marker."""
-        service = _FakeService()
-        service.add(
-            _task("t1", status=TaskStatus.WORKING),
-            events=[{"kind": "progress", "step": 1}],
-        )
-
-        def _finish():
-            polls["n"] += 1
-            if polls["n"] >= 2:
-                service.event_log["t1"].append({"kind": "progress", "step": 2})
-                service.store["t1"] = replace(service.store["t1"], status=_COMPLETE)
-
-        polls = {"n": 0}
-        service.on_poll = _finish
-
-        with _client(service) as client:
-            body = client.get("/a2a/tasks/t1/events").text
-
-        # Poll 1 emits step 1; poll 2 emits only the new step 2, then done.
-        self.assertEqual(body.count("event: progress"), 2)
-        self.assertEqual(body.count("event: done"), 1)
-
-    def test_events_stream_stops_when_the_task_vanishes(self):
-        """A task removed mid-poll ends the stream without a terminal marker."""
-        service = _FakeService()
-        service.add(
-            _task("t1", status=TaskStatus.WORKING),
-            events=[{"kind": "progress", "step": 1}],
-        )
-
-        polls = {"n": 0}
-
-        def _vanish():
-            polls["n"] += 1
-            if polls["n"] >= 2:
-                service.store.pop("t1", None)
-
-        service.on_poll = _vanish
-
-        with _client(service) as client:
-            body = client.get("/a2a/tasks/t1/events").text
-
-        self.assertEqual(body.count("event: progress"), 1)
-        self.assertNotIn("event: done", body)
 
 
 class SubmitMessageGuardTests(unittest.TestCase):
@@ -684,18 +545,25 @@ class JsonRpcEnvelopeTests(unittest.TestCase):
                 "/a2a", json={"jsonrpc": "2.0", "id": 7, "method": method, "params": params},
             )
 
-    def test_message_send_aliases(self):
-        for method in ("SendMessage", "message/send"):
-            with self.subTest(method=method):
-                service = _FakeService()
-                result = self._post(method, _send_body("hi"), service).json()["result"]
-                self.assertEqual(_state(result["task"]), "submitted")
-
-    def test_tasks_send(self):
+    def test_message_send_preserves_context_and_list_filters(self):
         service = _FakeService()
-        result = self._post("tasks/send", _send_body("legacy path", context_id="c9"), service).json()["result"]
+        body = _send_body("hi", message_context_id="c9")
+        result = self._post("message/send", body, service).json()["result"]
         self.assertEqual(_state(result["task"]), "submitted")
-        self.assertEqual(service.submitted[0], ("supervisor", "legacy path", "c9"))
+        self.assertEqual(result["task"]["contextId"], "c9")
+        self.assertEqual(service.submitted, [("supervisor", "hi", "c9")])
+        other = self._post("tasks/list", {"contextId": "other"}, service)
+        self.assertEqual(other.json()["result"]["tasks"], [])
+        self.assertEqual(self._post("tasks/list", {"context_id": "c9"}, service).json()["error"]["code"], -32602)
+
+    def test_removed_send_methods_never_submit(self):
+        service = _FakeService()
+        for method in ("SendMessage", "tasks/send"):
+            reply = self._post(method, _send_body("old"), service).json()
+            self.assertEqual(reply["error"]["code"], -32601)
+        reply = self._post("message/send", _send_body("old", context_id="c9"), service).json()
+        self.assertEqual(reply["error"]["code"], -32602)
+        self.assertFalse(service.submitted)
 
     def test_tasks_get(self):
         service = _FakeService()
@@ -779,41 +647,28 @@ class A2ARouterFacadeTests(unittest.TestCase):
         registry._agents["https://r.example.com"] = self._remote()
         return registry
 
-    def test_built_in_transport_has_no_optional_sdk_gate(self) -> None:
-        self.assertTrue(a2a_available())
-
-    def test_route_does_not_consult_the_legacy_availability_probe(self) -> None:
-        client = self._FakeClient({"routing": "remote_selected", "task": {"id": "t1"}})
-        with patch.object(a2a_protocol, "a2a_available", return_value=False):
-            result = A2ARouter(client=client, registry=self._registry()).route("supervisor", "hi")
-        self.assertEqual(result["task"]["id"], "t1")
-
     def test_route_unavailable_when_no_remote(self) -> None:
-        with patch.object(a2a_protocol, "a2a_available", return_value=True):
-            result = A2ARouter(registry=a2a_protocol.RemoteAgentRegistry()).route("supervisor", "hi")
+        result = A2ARouter(registry=a2a_protocol.RemoteAgentRegistry()).route("supervisor", "hi")
         self.assertEqual(result["status"], "unavailable")
         self.assertIn("No trusted remote agent", result["error"])
 
     def test_route_success(self) -> None:
         client = self._FakeClient({"routing": "remote_selected", "task": {"id": "t1"}})
-        with patch.object(a2a_protocol, "a2a_available", return_value=True):
-            result = A2ARouter(client=client, registry=self._registry()).route(
-                "supervisor", "hi", {"k": "v"},
-            )
+        result = A2ARouter(client=client, registry=self._registry()).route(
+            "supervisor", "hi", {"k": "v"},
+        )
         self.assertEqual(result["source"], "remote")
         self.assertEqual(result["task"]["id"], "t1")
 
     def test_route_rejected_dispatch_becomes_failure(self) -> None:
         client = self._FakeClient({"routing": "rejected_policy", "error": "not allowed"})
-        with patch.object(a2a_protocol, "a2a_available", return_value=True):
-            result = A2ARouter(client=client, registry=self._registry()).route("supervisor", "hi")
+        result = A2ARouter(client=client, registry=self._registry()).route("supervisor", "hi")
         self.assertEqual(result["status"], "failed")
         self.assertIn("not allowed", result["error"])
 
     def test_route_transport_exception_becomes_failure(self) -> None:
         client = self._FakeClient(RuntimeError("socket closed"))
-        with patch.object(a2a_protocol, "a2a_available", return_value=True):
-            result = A2ARouter(client=client, registry=self._registry()).route("supervisor", "hi")
+        result = A2ARouter(client=client, registry=self._registry()).route("supervisor", "hi")
         self.assertEqual(result["status"], "failed")
         self.assertIn("socket closed", result["error"])
 
@@ -843,7 +698,7 @@ class TaskListLimitClampTests(unittest.TestCase):
         service = _FakeService()
         service.add(_task("t-1"))
         service.add(_task("t-2"))
-        response = self._client(service).get("/a2a/tasks", params={"limit": -1})
+        response = self._client(service).get("/tasks", params={"limit": -1})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(service.list_limits, [1])
         self.assertEqual(len(response.json()["tasks"]), 1)

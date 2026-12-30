@@ -4,7 +4,7 @@
 #
 # The desktop application does not need these packages at runtime - it only
 # loads the exported ONNX files from AIComputerVision/Models/. They are needed
-# to (re)train models via TrainModel.py.
+# to (re)train models via python -m cvtrain.cli.
 #
 # Versions below match the environment the current models were produced with.
 # ``torch`` is a range, not an exact pin, because the CUDA and CPU builds share

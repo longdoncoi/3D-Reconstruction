@@ -187,9 +187,9 @@ class _MemStore:
         with self._lock:
             return self._tasks.get(task_id)
 
-    def events(self, task_id: str) -> list[dict[str, Any]]:
+    def events(self, task_id: str, *, since: int = 0) -> list[dict[str, Any]]:
         with self._lock:
-            return list(self._events.get(task_id, []))
+            return list(self._events.get(task_id, []))[since:]
 
     def list(self, *, context_id: str | None = None, limit: int = 100,
              owner: str | None = None) -> list[AgentTask]:
@@ -248,18 +248,13 @@ class TaskServiceLifecycleTests(unittest.TestCase):
         self.assertEqual(events[-1]["kind"], "status")
 
     def test_the_event_cursor_is_passed_to_a_store_that_supports_it(self) -> None:
-        """The cursor is the store-native sequence.
-
-        A store that offers it must be *asked* for it: the SSE loop then
-        reads only the events added since the last page instead of re-reading
-        the whole log on every tick.
-        """
+        """The task service forwards the native cursor to the store."""
         seen: list[int] = []
 
         class _CursorStore(_MemStore):
             def events(self, task_id: str, *, since: int = 0) -> list[dict[str, Any]]:
                 seen.append(since)
-                return super().events(task_id)
+                return super().events(task_id, since=since)
 
         store = _CursorStore()
         task = AgentTask.new("supervisor", "hello")

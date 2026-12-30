@@ -138,7 +138,7 @@ void LoginDialog::onLogin() {
         accept();
     } else {
         // Branch on the structured code — never on the Vietnamese message text.
-        const QString key = IUserManager::authErrorKey(code);
+        const QString key = authErrorKey(code);
         setError(key.isEmpty()
                      ? (error.isEmpty() ? UserAuthPlugin::translate("login.err_wrong") : error)
                      : UserAuthPlugin::translate(key));

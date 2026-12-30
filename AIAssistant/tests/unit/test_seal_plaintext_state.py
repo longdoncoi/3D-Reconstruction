@@ -58,8 +58,9 @@ class SealPlaintextStateTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
-        self.db_path = self.root / "tasks.sqlite"
+        self.root = Path(self._tmp.name) / "AIAssistant"
+        self.db_path = self.root / "Cache" / "tasks.sqlite"
+        self.db_path.parent.mkdir(parents=True)
         self.pending_path = self.root / "pending_agent_actions.json"
         self.module = _load_script()
         self.module.get_paths = lambda: SimpleNamespace(data_dir=self.root)
@@ -121,7 +122,7 @@ class SealPlaintextStateTests(unittest.TestCase):
     def test_without_a_key_the_script_refuses(self) -> None:
         """It must not invent a key: it seals with the one the app opens with."""
         self._legacy_state()
-        with mock.patch.dict("os.environ", {"AI_STORAGE_KEY": ""}, clear=False):
+        with mock.patch.dict("os.environ", {"AI_STORAGE_KEY": "", "AI_STORAGE_KEY_FILE": str(self.root / "missing")}):
             with self.assertRaises(StorageCryptoError):
                 self.module.main([])
         self.assertFalse(is_sealed(self._raw_message()))

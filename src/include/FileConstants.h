@@ -4,6 +4,5 @@
 namespace AppConstants { namespace FileFilter {
     inline QString images()     { return QStringLiteral("Images (*.png *.jpg *.jpeg *.bmp)"); }
     inline QString objFiles()   { return QStringLiteral("3D Models (*.obj *.stl *.ply *.vtk *.vtp)"); }
-    inline QString allFiles()   { return QStringLiteral("All Files (*.*)"); }
 } }
 #endif

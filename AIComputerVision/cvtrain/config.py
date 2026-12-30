@@ -175,9 +175,6 @@ class ModelRegistry:
     def __len__(self) -> int:
         return len(self._specs)
 
-    def as_dict(self) -> dict[str, ModelSpec]:
-        return dict(self._specs)
-
 
 # Order is significant: it defines the training order and the UI listing order.
 DEFAULT_SPECS: tuple[ModelSpec, ...] = (
@@ -237,9 +234,6 @@ registered before the pipeline runs is visible to every ``keys()``/``get()``
 call, because they all read the same live registry.
 """
 
-# Backwards compatible default: the legacy script always trained det + seg.
-DEFAULT_MODELS: tuple[str, ...] = ("det", "seg")
-
 
 def register_model_spec(spec: ModelSpec) -> None:
     """Register a new ModelSpec into the live registry.
@@ -258,37 +252,18 @@ def resolve_models(
 ) -> tuple[str, ...]:
     """Normalise a user selection into a canonical, ordered tuple of keys.
 
-    An empty selection falls back to :data:`DEFAULT_MODELS` (filtered to the
-    keys this registry actually has) so ``python TrainModel.py --yes`` keeps
-    behaving like the legacy script, while the Qt dialog (which always passes
-    explicit ``--det/--seg/--track`` flags) gets exactly what the user ticked.
-
-    Unknown keys are a *rejection*, not a fallback: silently training the
-    default set because the caller typo'd a model key would hide the mistake
-    behind a plausible-looking run. A registry with no default key left is the
-    same class of error (there is nothing the caller asked for we can run), so
-    it is named rather than replaced by a guess.
+    Reject empty or unknown selections before any training can start.
     """
-
-    reg = registry or MODEL_REGISTRY
+    reg = MODEL_REGISTRY if registry is None else registry
     requested = tuple(str(item) for item in selected or ())
-    if requested:
-        unknown = [key for key in requested if key not in reg]
-        if unknown:
-            available = ", ".join(reg.keys()) or "none"
-            raise ValueError(
-                f"unknown model key(s): {', '.join(unknown)} (choose from {available})"
-            )
-        chosen = set(requested)
-        return tuple(key for key in reg.keys() if key in chosen)
-    defaults = tuple(key for key in DEFAULT_MODELS if key in reg)
-    if not defaults:
+    if not requested:
+        raise ValueError("no model selected")
+    unknown = [key for key in requested if key not in reg]
+    if unknown:
         available = ", ".join(reg.keys()) or "none"
-        raise ValueError(
-            f"no model selected and none of the legacy default models "
-            f"({', '.join(DEFAULT_MODELS)}) exist in this registry (available: {available})"
-        )
-    return defaults
+        raise ValueError(f"unknown model key(s): {', '.join(unknown)} (choose from {available})")
+    chosen = set(requested)
+    return tuple(key for key in reg.keys() if key in chosen)
 
 
 def canonical_device(value: object) -> str:
@@ -331,7 +306,7 @@ def canonical_device(value: object) -> str:
 class TrainConfig:
     """Resolved runtime configuration for a single training invocation."""
 
-    models: tuple[str, ...] = DEFAULT_MODELS
+    models: tuple[str, ...] = ()
     data_yaml: Path = DEFAULT_DATA_YAML
     models_dir: Path = DEFAULT_MODELS_DIR
     runs_dir: Path = DEFAULT_RUNS_DIR

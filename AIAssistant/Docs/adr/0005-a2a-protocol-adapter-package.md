@@ -1,6 +1,6 @@
 # ADR 0005 — A2A protocol lives in a dedicated adapter package
 
-- Status: Accepted
+- Status: Superseded by [ADR 0069](0069-a2a-single-contract.md)
 - Date: 2026-10-09
 - Supersedes: none
 

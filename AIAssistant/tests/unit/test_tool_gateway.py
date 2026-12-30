@@ -78,7 +78,7 @@ class PlatformToolGatewayTests(unittest.TestCase):
     def test_unbound_call_falls_back_to_the_local_principal(self):
         service = _FakeService()
         PlatformToolGateway(service).execute("get_project_status", {})
-        self.assertEqual(service.calls[0][2].subject, "legacy-local")
+        self.assertEqual(service.calls[0][2].subject, "desktop-local")
 
     def test_preflight_authorises_a_remote_dispatch_under_the_bound_principal(self):
         service = _FakeService()

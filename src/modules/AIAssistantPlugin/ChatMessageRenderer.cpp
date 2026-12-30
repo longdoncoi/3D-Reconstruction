@@ -208,6 +208,15 @@ QString attachmentImageDataUrl(const QString &path) {
     return url;
 }
 
+bool containsCommittedAnswer(const QJsonArray &steps) {
+    for (const auto &value : steps) {
+        const auto step = value.toObject();
+        if (step["type"] == "final_answer" && !step["streaming"].toBool())
+            return true;
+    }
+    return false;
+}
+
 int commonStepPrefixLength(const QJsonArray& previous, const QJsonArray& current) {
     const int limit = qMin(previous.size(), current.size());
     int index = 0;
@@ -353,6 +362,7 @@ void ChatMessageRenderer::renderChatHistory(QTextBrowser* browser, IAppContext* 
         browser->setProperty("turnHtml", QVariant());
         browser->setProperty("turnActions", QVariant());
     }
+    bool groupHasFinalAnswer = false;
     for (int i = reuse ? boundary : 0; i < history.size(); ++i) {
         if (boundary > 0 && i == boundary && !reuse) {
             browser->setProperty("turnKey", keyParts);
@@ -361,8 +371,18 @@ void ChatMessageRenderer::renderChatHistory(QTextBrowser* browser, IAppContext* 
         }
         const auto &m = history[i];
         int skipSteps = -1;
-        bool groupHasFinalAnswer = false;
         if (m.role == ChatRole::AgentTrace) {
+            // A committed answer suppresses drafts in the entire contiguous group,
+            // including snapshots skipped when a later continuation supersedes them.
+            if (i == 0 || history.at(i - 1).role != ChatRole::AgentTrace) {
+                groupHasFinalAnswer = false;
+                for (int j = i; j < history.size() && history.at(j).role == ChatRole::AgentTrace; ++j) {
+                    if (containsCommittedAnswer(history.at(j).agentTrace()["steps"].toArray())) {
+                        groupHasFinalAnswer = true;
+                        break;
+                    }
+                }
+            }
             const QJsonObject envelope = m.agentTrace();
             const QJsonArray currentSteps = envelope["steps"].toArray();
             // A continuation contains the entire earlier snapshot. Present the
@@ -380,36 +400,6 @@ void ChatMessageRenderer::renderChatHistory(QTextBrowser* browser, IAppContext* 
             // only steps that actually reached the transcript.
             skipSteps = commonStepPrefixLength(previousAgentSteps, currentSteps);
             previousAgentSteps = currentSteps;
-
-            // Check if any AgentTrace in this interaction group has committed final_answer.
-            // If so, intermediate step_answers should be suppressed across the group
-            // so results (e.g. from rag_search) are not rendered twice.
-            for (int j = i; j < history.size() && history[j].role == ChatRole::AgentTrace; ++j) {
-                const QJsonObject env = history[j].agentTrace();
-                const QJsonArray st = env["steps"].toArray();
-                for (const QJsonValue &val : st) {
-                    const QJsonObject s = val.toObject();
-                    if (s["type"].toString() == "final_answer" && !s.value("streaming").toBool()) {
-                        groupHasFinalAnswer = true;
-                        break;
-                    }
-                }
-                if (groupHasFinalAnswer) break;
-            }
-            if (!groupHasFinalAnswer) {
-                for (int j = i - 1; j >= 0 && history[j].role == ChatRole::AgentTrace; --j) {
-                    const QJsonObject env = history[j].agentTrace();
-                    const QJsonArray st = env["steps"].toArray();
-                    for (const QJsonValue &val : st) {
-                        const QJsonObject s = val.toObject();
-                        if (s["type"].toString() == "final_answer" && !s.value("streaming").toBool()) {
-                            groupHasFinalAnswer = true;
-                            break;
-                        }
-                    }
-                    if (groupHasFinalAnswer) break;
-                }
-            }
         } else {
             previousAgentSteps = QJsonArray();
         }
@@ -559,16 +549,7 @@ QString ChatMessageRenderer::buildMessageHtml(const QString &role, const QString
         }
         // When a final_answer is present, it aggregates all completed step_answers;
         // while in-progress, we show each completed step_answer so the user sees results.
-        bool hasCommittedFinalAnswer = groupHasCommittedFinalAnswer;
-        if (!hasCommittedFinalAnswer) {
-            for (const QJsonValue& value : steps) {
-                const QJsonObject stepObj = value.toObject();
-                if (stepObj["type"].toString() == "final_answer" && !stepObj.value("streaming").toBool()) {
-                    hasCommittedFinalAnswer = true;
-                    break;
-                }
-            }
-        }
+        const bool hasCommittedFinalAnswer = groupHasCommittedFinalAnswer || containsCommittedAnswer(steps);
         for (int i = priorStepCount; i < steps.size(); ++i) {
             QJsonObject step = steps[i].toObject();
             QString type = step["type"].toString();

@@ -6,18 +6,14 @@ import os
 import threading
 from typing import Any, cast
 
-from .contracts import LLMBackend
+from ..ports import LLMBackend
 from .hardware import release_ml_memory
 
 logger = logging.getLogger("ai_assistant.llm.llama_cpp")
 
 
 class LlamaCppBackend(LLMBackend):
-    """Adapter for llama-cpp-python, implementing the LLMBackend protocol.
-    
-    For backward compatibility during migration, it proxies missing attributes
-    to the underlying ``Llama`` instance.
-    """
+    """Adapter for llama-cpp-python, implementing the LLMBackend protocol."""
 
     def __init__(
         self,
@@ -253,14 +249,3 @@ class LlamaCppBackend(LLMBackend):
                 stop=stop,
                 **kwargs
             )
-
-    def reload(self) -> None:
-        """Reload the model (useful if settings changed, not strictly needed for Llama unless re-instantiating)."""
-        pass
-        
-    def __getattr__(self, name: str) -> Any:
-        """Proxy missing attributes to the underlying Llama instance for backward compatibility."""
-        if self._llm and hasattr(self._llm, name):
-            return getattr(self._llm, name)
-        msg = f"'{type(self).__name__}' object has no attribute '{name}'"
-        raise AttributeError(msg)

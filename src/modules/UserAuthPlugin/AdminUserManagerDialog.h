@@ -21,7 +21,6 @@ private slots:
     void onDeleteUser();
     void onGenerateLicenseKey();
     void onRevokeLicenseKey();
-    void onSmtpSettings();
     void onTableSelectionChanged();
     void onKeyTableCellClicked(int row, int column);
 

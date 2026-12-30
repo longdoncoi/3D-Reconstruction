@@ -18,16 +18,16 @@
 | Cổng | Lệnh | Đo được 2026-10-25 |
 |------|------|---------------------|
 | Lint | `ruff check .` | 0 issue |
-| Kiểu | `python -m mypy` | 0 issue, 33 file (`disallow_untyped_defs`, `warn_return_any`, `strict_equality`…) |
-| Byte-compile | `python -m compileall -q cvtrain tests TrainModel.py scripts` | sạch |
-| Test | `python -m unittest discover -s tests` | **532 test, 0 fail** (530 ở ADR 0016, 516 trước ADR 0016, 508 trước ADR 0015) |
-| Coverage | `coverage run -m unittest discover -s tests && coverage report` | **100%** — 1 979 stmts / 520 branch, 0 miss, 0 partial (`fail_under = 100`) |
-| Mutation | `python scripts/mutation_check.py` | `MIN_MUTANTS = 127` (**15/15** mutant trong `cvtrain/trainer.py` killed sau khi thêm mutant auto-download; baseline trước đó **126/126** killed; full sweep 127 chạy trong `cvtrain CI`) — xoá một mutant là gate đỏ |
+| Kiểu | `python -m mypy` | 0 issue, 32 file (`disallow_untyped_defs`, `warn_return_any`, `strict_equality`…) |
+| Byte-compile | `python -m compileall -q cvtrain tests scripts` | sạch |
+| Test | `python -m unittest discover -s tests` | **535 test, 0 fail** (530 ở ADR 0016, 516 trước ADR 0016, 508 trước ADR 0015) |
+| Coverage | `coverage run -m unittest discover -s tests && coverage report` | **100%** — 1 968 stmts / 520 branch, 0 miss, 0 partial (`fail_under = 100`) |
+| Mutation | `python scripts/mutation_check.py` | `MIN_MUTANTS = 129` (129/129 phát hiện trên Windows, gồm hai kiểm tra lựa chọn mô hình ở CLI. Chạy riêng `--files cvtrain/fsio.py` đạt 21/21) — xoá một mutant là gate đỏ |
 | Ranh giới kiến trúc | `python -m unittest discover -s tests -p "test_architecture.py"` | 13 test: đồ thị phụ thuộc một chiều, heavy dep lazy + một owner, `UltralyticsBackend` chỉ ở `cli.py`, Layout README ↔ package, cờ CLI ↔ README (hai chiều) |
 | Hợp đồng C++ | `python -m unittest discover -s tests -p "test_contract.py"` + `-p "test_qt_contract.py"` | 7 + 9 test: tên file ONNX, trần opset theo ORT được pin, schema tensor ↔ `AIYoloPostProcessor.h`, ngưỡng IoU ↔ `AIProcessor.cpp`, argv/nhãn/regex `pct=` ↔ `AITrainDockWidget.cpp` |
 | **Chuỗi công cụ** (ADR 0012) | `python -m unittest discover -s tests -p "test_toolchain_contract.py"` | 9 test: mọi requirement là pin chính xác (ngoại lệ `torch` có lý do), `onnxruntime` = `ONNXRUNTIME_VERSION`, lock mang digest cho từng gói, CI cài lock bằng `--require-hashes` |
 | **Hai nền tảng + resume hai tầng** (ADR 0012) | `python -m unittest discover -s tests -p "test_ci_contract.py"` | 11 test: cổng chạy trên `windows-latest`, mutation phụ thuộc nền tảng được quét lại trên Windows, job real-dependency còn huấn luyện → cắt → `--resume` và chạy cho pull request, job thật thứ hai chạy trên Windows, và một lần chạy lại y hệt (default device) phải **skip** |
-| Verdict | `python TrainModel.py --verify-manifest` | exit 0; sha256 của cả 3 artifact khớp manifest |
+| Verdict | `python -m cvtrain.cli --verify-manifest` | exit 0; sha256 của cả 3 artifact khớp manifest |
 
 > **Cổng chất lượng được cài từ lock hash-pinned** (ADR 0012):
 > `pip install --require-hashes -r requirements-test.lock`. `ruff`, `mypy` và
@@ -65,7 +65,7 @@
 | # | Tiêu chí | Điều kiện kiểm tra | Trạng thái |
 |---|----------|--------------------|-----------|
 | **C1** | 5 cổng xanh | Lint + kiểu + test + coverage + mutation đều exit 0 | ✅ |
-| **C2** | Không dòng nào thoát khỏi phép đo | `fail_under = 100` (statement **và** branch) trong `pyproject.toml`; CI đỏ nếu dưới | ✅ 1 977/1 977 |
+| **C2** | Không dòng nào thoát khỏi phép đo | `fail_under = 100` (statement **và** branch) trong `pyproject.toml`; CI đỏ nếu dưới | ✅ 1 968/1 968 |
 | **C3** | Mọi quyết định trọng yếu đã được ghim | 126 mutant, 0 survived, 0 hung, 0 stale; **số mutant là một floor** (`MIN_MUTANTS = 126`) | ✅ 126/126 |
 | **C4** | Nợ đã đo và ghi | Bảng §3 — mỗi dòng có số đo, cách đóng và cơ chế ghim | ✅ **19 đóng / 0 đang mở** |
 | **C5** | Tài liệu khớp code | README ↔ CLI hai chiều, Layout ↔ package, ADR 0003/0008/0015/0016 ↔ manifest + device thật, hợp đồng C++ hai chiều | ✅ |
@@ -262,9 +262,9 @@ cơ chế thì **không được viết** (ADR 0007, sửa đổi 2026-10-21).
 | **Stack thật chạy trên nền tảng sản phẩm ship**: cài wheel native, train, export, verify manifest trên Windows | `cvtrain-nightly.yml` job `windows-train-smoke` + `test_ci_contract.test_the_real_dependency_check_runs_on_the_product_platform` (+ 1 phép đảo) |
 | Base weights tự tải trong `backend.train()` được ghi digest để lần `--skip-unchanged` kế tiếp bỏ qua | `test_trainer.test_auto_downloaded_weights_are_recorded_so_identical_rerun_skips` + **1 mutant** (`trainer.py`) |
 
-Tổng: **127 mutant** = `fsio.py` 21 · `backend.py` 30 · `gate.py` 14 ·
+Tổng: **129 mutant** = `fsio.py` 21 · `backend.py` 30 · `gate.py` 14 ·
 `trainer.py` 15 · `manifest.py` 9 · `onnx_contract.py` 9 · `dataset.py` 6 ·
-`preflight.py` 7 · `cli.py` 4 · `config.py` 5 · `metrics.py` 3 ·
+`preflight.py` 7 · `cli.py` 6 · `config.py` 5 · `metrics.py` 3 ·
 `errors.py` 2 · `progress.py` 2.
 
 > **Vì sao N10–N12 không có mutant.** Mutation set phủ các quyết định *bên
@@ -280,11 +280,11 @@ cd AIComputerVision
 pip install --require-hashes -r requirements-test.lock
 ruff check .
 python -m mypy
-python -m compileall -q cvtrain tests scripts TrainModel.py
+python -m compileall -q cvtrain tests scripts
 coverage run -m unittest discover -s tests
 coverage report
 python scripts/mutation_check.py
-python TrainModel.py --verify-manifest
+python -m cvtrain.cli --verify-manifest
 ```
 
 Toàn bộ chạy **offline**: không tải ONNX Runtime, không cài vcpkg, không cần

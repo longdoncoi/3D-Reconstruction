@@ -8,6 +8,8 @@
 
 #include "ChatSessionManager.h"
 #include "SecretVault.h"
+#include "QtDataUpgrade.h"
+#include "FileUtilities.h"
 
 /**
  * @brief ChatSessionManager contract: current-session rules, attachment
@@ -21,18 +23,20 @@ class TestChatSessionManager : public QObject {
     Q_OBJECT
 
 private slots:
+    void offlineUpgradeRestoresInterruptedWrites();
+    void offlineUpgradeRefusesBrokenInput();
     void createMakesNewSessionCurrent();
     void setCurrentRejectsUnknownId();
     void renameReplacesThePlaceholderTitle();
-    void adoptPromptTitlesRepairsLegacyPlaceholders();
     void removeDeletesAttachmentsAndFallsBack();
     void removingLastSessionLeavesNoCurrent();
     void replaceAllSelectsLastSession();
     void saveAndLoadRoundTrip();
-    void legacyPlaintextHistoryStillLoads();
+    void unconvertedHistoryCannotBeOverwritten();
     void unreadableHistoryYieldsNoSessions();
     void missingHistoryYieldsNoSessions();
     void corruptHistoryYieldsNoSessions();
+    void malformedEntriesBlockSaving();
     void aFailedSealKeepsThePreviousHistory();
     void anUnwritableHistoryPathKeepsThePreviousHistory();
     void theTypedMessageRoundTripsThroughTheWireFormat();
@@ -113,73 +117,6 @@ void TestChatSessionManager::renameReplacesThePlaceholderTitle()
     QCOMPARE(sessions.find(id)->title, QStringLiteral("My chat"));
     QVERIFY(!sessions.rename(QStringLiteral("missing"), QStringLiteral("Other")));
     QCOMPARE(sessions.find(id)->title, QStringLiteral("My chat"));
-}
-
-void TestChatSessionManager::adoptPromptTitlesRepairsLegacyPlaceholders()
-{
-    const auto userMessage = [](const QString &text) {
-        ChatMessage message;
-        message.role = ChatRole::User;
-        message.content = text;
-        return message;
-    };
-
-    // A history written before auto-title cleared the flag: the prompt is
-    // already there, but the sidebar still shows the placeholder.
-    ChatSession legacy;
-    legacy.id = QStringLiteral("legacy");
-    legacy.title = QStringLiteral("Phiên mới 23/10 09:18");
-    legacy.titleIsDefault = true;
-    legacy.messages = {userMessage(QStringLiteral("  Explain the pipeline  "))};
-
-    // A session the user named explicitly must keep that name.
-    ChatSession named;
-    named.id = QStringLiteral("named");
-    named.title = QStringLiteral("My chat");
-    named.messages = {userMessage(QStringLiteral("Other prompt"))};
-
-    // No prompt yet: the placeholder is still the correct title.
-    ChatSession empty;
-    empty.id = QStringLiteral("empty");
-    empty.title = QStringLiteral("Phiên mới 23/10 10:00");
-    empty.titleIsDefault = true;
-
-    // Neither an assistant-only turn nor a blank prompt is a title source.
-    ChatSession assistantOnly;
-    assistantOnly.id = QStringLiteral("assistant");
-    assistantOnly.title = QStringLiteral("Phiên mới 23/10 10:05");
-    assistantOnly.titleIsDefault = true;
-    ChatMessage reply;
-    reply.role = ChatRole::Assistant;
-    reply.content = QStringLiteral("Hello");
-    assistantOnly.messages = {reply, userMessage(QStringLiteral("   "))};
-
-    // The repair truncates like auto-title does, so the sidebar stays readable.
-    ChatSession longPrompt;
-    longPrompt.id = QStringLiteral("long");
-    longPrompt.title = QStringLiteral("Phiên mới 23/10 10:10");
-    longPrompt.titleIsDefault = true;
-    longPrompt.messages = {userMessage(QStringLiteral("12345678901234567890123456789012345"))};
-
-    ChatSessionManager sessions;
-    sessions.replaceAll({legacy, named, empty, assistantOnly, longPrompt});
-
-    QVERIFY(sessions.adoptPromptTitles());
-    QCOMPARE(sessions.find("legacy")->title, QStringLiteral("Explain the pipeline"));
-    QVERIFY(!sessions.find("legacy")->titleIsDefault);
-    QCOMPARE(sessions.find("named")->title, QStringLiteral("My chat"));
-    QVERIFY(!sessions.find("named")->titleIsDefault);
-    QCOMPARE(sessions.find("empty")->title, QStringLiteral("Phiên mới 23/10 10:00"));
-    QVERIFY(sessions.find("empty")->titleIsDefault);
-    QCOMPARE(sessions.find("assistant")->title, QStringLiteral("Phiên mới 23/10 10:05"));
-    QVERIFY(sessions.find("assistant")->titleIsDefault);
-    QCOMPARE(sessions.find("long")->title,
-             QStringLiteral("123456789012345678901234567890..."));
-    QVERIFY(!sessions.find("long")->titleIsDefault);
-
-    // The repair is idempotent: a second pass has nothing left to adopt, so the
-    // load path does not rewrite the sealed history on every start.
-    QVERIFY(!sessions.adoptPromptTitles());
 }
 
 void TestChatSessionManager::removeDeletesAttachmentsAndFallsBack()
@@ -289,7 +226,7 @@ void TestChatSessionManager::saveAndLoadRoundTrip()
     QVERIFY(other.currentId().isEmpty());
 }
 
-void TestChatSessionManager::legacyPlaintextHistoryStillLoads()
+void TestChatSessionManager::unconvertedHistoryCannotBeOverwritten()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -303,22 +240,16 @@ void TestChatSessionManager::legacyPlaintextHistoryStillLoads()
                  "\"titleIsDefault\":false,\"messages\":[{\"role\":\"user\",\"content\":\"old message\"}]}]");
     legacy.close();
 
-    // It still loads (the vault passes legacy plaintext through unchanged).
+    QVERIFY(legacy.open(QIODevice::ReadOnly));
+    const auto before = legacy.readAll();
+    legacy.close();
     ChatSessionManager restored;
     restored.load("alice", configPath);
-    QCOMPARE(restored.sessions().size(), 1);
-    QCOMPARE(restored.sessions().first().title, QString("Legacy"));
-    QCOMPARE(restored.sessions().first().messages.size(), 1);
-    QCOMPARE(restored.sessions().first().messages.first().content,
-             QString("old message"));
-
-    // The next save() migrates it in place: same file name, sealed content.
+    QVERIFY(restored.isEmpty());
+    restored.create("new chat");
     restored.save("alice", configPath);
-    QFile resealed(historyPath);
-    QVERIFY(resealed.open(QIODevice::ReadOnly));
-    const QByteArray raw = resealed.readAll();
-    resealed.close();
-    verifySealed(raw, "old message");
+    QVERIFY(legacy.open(QIODevice::ReadOnly));
+    QCOMPARE(legacy.readAll(), before);
 }
 
 void TestChatSessionManager::unreadableHistoryYieldsNoSessions()
@@ -431,6 +362,30 @@ void TestChatSessionManager::anUnwritableHistoryPathKeepsThePreviousHistory()
     QVERIFY(QDir(historyPath).entryList(QDir::NoDotAndDotDot | QDir::AllEntries).isEmpty());
 }
 
+void TestChatSessionManager::malformedEntriesBlockSaving()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto config = dir.filePath("settings.ini");
+    for (const auto &json : QStringList{
+             "[]", "{}", "[{}]", R"([{"id":"s","messages":[{}]}])",
+             R"([{"id":"s","messages":[]},{"id":"s","messages":[]}])",
+             R"([{"id":"s","messages":[{"role":"user","content":"ok","attachments":[3]}]}])",
+             R"([{"id":"s","messages":[{"role":"user","content":"ok","attachments":"bad"}]}])"}) {
+        QFile file(dir.filePath("chat_sessions_alice.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const auto raw = json == "[]" ? QByteArray{} : SecretVault::encrypt(json).toUtf8();
+        QCOMPARE(file.write(raw), raw.size());
+        file.close();
+        ChatSessionManager manager;
+        manager.load("alice", config);
+        QVERIFY(manager.isEmpty());
+        manager.save("alice", config);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), raw);
+    }
+}
+
 void TestChatSessionManager::corruptHistoryYieldsNoSessions()
 {
     QTemporaryDir dir;
@@ -505,6 +460,135 @@ void TestChatSessionManager::theAgentTraceIsNeverAModelRole()
     ChatMessage trace;
     trace.role = ChatRole::AgentTrace;
     QVERIFY(!trace.isModelRole());
+}
+
+void TestChatSessionManager::offlineUpgradeRestoresInterruptedWrites()
+{
+#ifdef Q_OS_WIN
+    using namespace QtDataUpgrade;
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto key = qgetenv("AI_STORAGE_KEY");
+    struct ResetKey {
+        QByteArray previous;
+        ~ResetKey() {
+            if (previous.isNull()) qunsetenv("AI_STORAGE_KEY");
+            else qputenv("AI_STORAGE_KEY", previous);
+        }
+    } reset{key};
+    qputenv("AI_STORAGE_KEY", "hex:" + QByteArray(64, '3'));
+    for (const auto &path : {"Config", "Upload/Files", "Thumbnails/Files"})
+        QVERIFY(QDir().mkpath(dir.filePath(path)));
+    const auto config = dir.filePath("Config/Config.ini");
+    const auto history = dir.filePath("Config/chat_sessions_alice.json");
+    const auto file = dir.filePath("Upload/Files/report.txt");
+    const auto thumb = dir.filePath("Thumbnails/Files/report.txt.png");
+    const QByteArray original = R"([{"id":"a1","title":"New","titleIsDefault":true,"createdAt":"2026-01-02T03:04:05","messages":[{"role":"user","content":"  First question  ","attachments":["ATTACHMENT"]}]},{"id":"a2","title":"Named","titleIsDefault":false,"messages":[]}])";
+    auto payload = original;
+    payload.replace("ATTACHMENT", file.toUtf8());
+    const QMap<QString, QByteArray> initial{{config, "[SMTP]\nsender_password=demo\n"},
+        {history, payload}, {file, "file data"}, {thumb, "thumbnail data"}};
+    for (auto it = initial.cbegin(); it != initial.cend(); ++it) {
+        QFile target(it.key());
+        QVERIFY(target.open(QIODevice::WriteOnly));
+        QCOMPARE(target.write(it.value()), it.value().size());
+    }
+    qputenv("AI_STORAGE_KEY", "invalid");
+    QVERIFY(!run(dir.path(), Mode::Check).error.isEmpty());
+    qputenv("AI_STORAGE_KEY", "hex:" + QByteArray(64, '3'));
+    const auto check = run(dir.path(), Mode::Check);
+    QVERIFY2(check.error.isEmpty(), qPrintable(check.error));
+    QCOMPARE(check.checked, 4);
+    QCOMPARE(check.changed, 4);
+    QCOMPARE(check.sessions, 2);
+    QCOMPARE(check.messages, 1);
+    QCOMPARE(check.attachments, 2);
+    auto verifyOriginal = [&]() {
+        for (auto it = initial.cbegin(); it != initial.cend(); ++it) {
+            QFile target(it.key());
+            QVERIFY(target.open(QIODevice::ReadOnly));
+            QCOMPARE(target.readAll(), it.value());
+        }
+    };
+    verifyOriginal();
+    const auto interrupted = run(dir.path(), Mode::Apply, [](int n) { return n < 2; });
+    QVERIFY2(interrupted.restored, qPrintable(interrupted.error));
+    QCOMPARE(interrupted.error, QStringLiteral("cancelled"));
+    QCOMPARE(interrupted.completed, 0);
+    QCOMPARE(interrupted.files, 4);
+    verifyOriginal();
+    QVERIFY(QDir(dir.path()).rename(".qt-upgrade-v1", "interrupted-backup"));
+
+    const auto result = run(dir.path(), Mode::Apply);
+    QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+    QCOMPARE(result.changed, 4);
+    ChatSessionManager manager;
+    manager.load("alice", config);
+    QCOMPARE(manager.sessions().size(), 2);
+    QCOMPARE(manager.sessions().first().id, QStringLiteral("a1"));
+    QCOMPARE(manager.sessions().first().title, QStringLiteral("First question"));
+    QVERIFY(!manager.sessions().first().titleIsDefault);
+    QCOMPARE(manager.sessions().last().title, QStringLiteral("Named"));
+    const auto &message = manager.sessions().first().messages.first();
+    QCOMPARE(message.content, QStringLiteral("  First question  "));
+    QCOMPARE(message.attachments, QStringList{file});
+    QCOMPARE(FileUtilities::readAttachment(file, "chat.attachment"), QByteArray("file data"));
+    QCOMPARE(FileUtilities::readAttachment(thumb, "chat.thumbnail"), QByteArray("thumbnail data"));
+    const auto again = run(dir.path(), Mode::Apply);
+    QVERIFY2(again.error.isEmpty(), qPrintable(again.error));
+    QCOMPARE(again.changed, 0);
+
+    QFile f(file);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    const auto encrypted = f.readAll();
+    f.close();
+    QVERIFY(f.open(QIODevice::Append));
+    f.write("new");
+    f.close();
+    const auto refused = run(dir.path(), Mode::Rollback);
+    QCOMPARE(refused.error, QStringLiteral("changed_since_cutover"));
+    QVERIFY(!refused.restored);
+    QVERIFY(f.resize(encrypted.size()));
+    const auto restored = run(dir.path(), Mode::Rollback);
+    QVERIFY(restored.restored);
+    QCOMPARE(restored.checked, 4);
+    QCOMPARE(restored.completed, 4);
+    QCOMPARE(restored.changed, 4);
+    verifyOriginal();
+    QVERIFY(QFile::remove(file));
+    QCOMPARE(run(dir.path(), Mode::Check).error, QStringLiteral("missing_attachment"));
+#endif
+}
+
+void TestChatSessionManager::offlineUpgradeRefusesBrokenInput()
+{
+#ifdef Q_OS_WIN
+    using namespace QtDataUpgrade;
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QVERIFY(QDir().mkpath(dir.filePath("Config")));
+    QFile settings(dir.filePath("Config/Config.ini"));
+    QVERIFY(settings.open(QIODevice::WriteOnly));
+    settings.close();
+    const auto empty = run(dir.path(), Mode::Check);
+    QVERIFY(empty.error.isEmpty());
+    QCOMPARE(empty.changed, 0);
+    QFile history(dir.filePath("Config/chat_sessions_bob.json"));
+    for (const auto &bad : {QByteArray(), QByteArray("enc1:broken"), QByteArray("[{}]"),
+                            QByteArray("[{\"id\":\"x\",\"messages\":[{}]}]")}) {
+        QVERIFY(history.open(QIODevice::WriteOnly));
+        history.write(bad);
+        history.close();
+        const auto result = run(dir.path(), Mode::Apply);
+        QVERIFY(!result.error.isEmpty());
+        QCOMPARE(result.files, 2);
+        QCOMPARE(result.completed, 1);
+        QCOMPARE(result.failed, 1);
+        QVERIFY(history.open(QIODevice::ReadOnly));
+        QCOMPARE(history.readAll(), bad);
+        history.close();
+    }
+#endif
 }
 
 QTEST_MAIN(TestChatSessionManager)

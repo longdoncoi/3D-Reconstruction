@@ -1,12 +1,9 @@
 #include "ChatSessionManager.h"
 
-#include "AppConstants.h"
 #include "ChatSessionStore.h"
 
 #include <QDateTime>
 #include <QFile>
-#include <QJsonArray>
-#include <QJsonObject>
 
 ChatSession *ChatSessionManager::find(const QString &id)
 {
@@ -95,36 +92,16 @@ void ChatSessionManager::replaceAll(QList<ChatSession> sessions)
     selectLastAsCurrent();
 }
 
-bool ChatSessionManager::adoptPromptTitles()
-{
-    bool changed = false;
-    for (ChatSession &session : m_sessions) {
-        if (!session.titleIsDefault) continue;
-
-        QString title;
-        for (const ChatMessage &message : session.messages) {
-            if (message.role != ChatRole::User) continue;
-            title = message.content.trimmed();
-            if (!title.isEmpty()) break;
-        }
-        if (title.isEmpty()) continue;
-
-        session.title = title.left(AppConstants::Chat::SESSION_TITLE_MAX_LENGTH) +
-                        (title.length() > AppConstants::Chat::SESSION_TITLE_MAX_LENGTH ? "..." : "");
-        session.titleIsDefault = false;
-        changed = true;
-    }
-    return changed;
-}
-
 void ChatSessionManager::load(const QString &username, const QString &configFilePath)
 {
-    replaceAll(ChatSessionStore::load(username, configFilePath));
+    auto sessions = ChatSessionStore::load(username, configFilePath);
+    m_saveEnabled = sessions.has_value();
+    replaceAll(sessions ? std::move(*sessions) : QList<ChatSession>());
 }
 
 void ChatSessionManager::save(const QString &username, const QString &configFilePath) const
 {
-    ChatSessionStore::save(m_sessions, username, configFilePath);
+    if (m_saveEnabled) ChatSessionStore::save(m_sessions, username, configFilePath);
 }
 
 void ChatSessionManager::selectLastAsCurrent()

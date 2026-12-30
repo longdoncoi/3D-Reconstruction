@@ -49,7 +49,7 @@ class UiContinuationTests(unittest.TestCase):
             "ui_ack": True,
             "params": {"action": "viewer.load_2d", "request_id": request_id},
             "task": "load 2d, 3d and dicom",
-            "session_id": "ui-test-session",
+            "owner": "desktop", "session_id": "ui-test-session",
             "steps": previous_steps,
             "messages": [],
             "next_actions": [{"action": "viewer.load_3d"}],

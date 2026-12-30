@@ -37,10 +37,7 @@ public:
     static bool deleteAttachment(const QString &filePath);
     static QString getUniqueFileName(const QString &originalName);
 
-    /// Read an attachment file and return its plaintext: a sealed envelope is
-    /// unsealed with the given context, a legacy plaintext file (written
-    /// before the envelope existed) is returned unchanged. An empty array
-    /// means the file could not be read or unsealed.
+    /// Read an attachment under its context. Reject unsealed data on Windows.
     static QByteArray readAttachment(const QString &filePath, const QString &context);
 
     /// Read and decode a thumbnail directly into a QPixmap in memory without

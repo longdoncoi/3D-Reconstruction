@@ -287,7 +287,7 @@ jobs:
 
           # The AppCore split was abandoned; a Release tree from that era still
           # contains AppContracts.dll / AppPlatform.dll / AppRuntime.dll. The
-          # package copies $exeDir/*.dll wholesale, so a stale split DLL would
+          # package collects extra DLLs from $exeDir, so a stale split DLL would
           # ship next to AppCore.dll. Fail the package instead of shipping it.
           $staleSplitDlls = Get-ChildItem $exeDir -Filter "App*.dll" |
                             Where-Object { $_.Name -ne "AppCore.dll" }
@@ -298,24 +298,29 @@ jobs:
             exit 1
           }
 
-          Copy-Item $exe.FullName "$dist/" -Force
+          # Use the same native payload as a portable install, including the
+          # maintenance executable and exactly the plugins built for this ABI.
+          $stage = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString("N"))
+          cmake --install build --config Release --prefix $stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$stage/bin/*" -Destination $dist -Recurse -Force -ErrorAction Stop
 
-          # Copy all runtime DLLs (from exe directory)
-          Copy-Item "$exeDir/*.dll" $dist/ -Force -ErrorAction SilentlyContinue
+          # Third-party dependencies come from the build's runtime deployment.
+          Get-ChildItem -LiteralPath $exeDir -File -Filter "*.dll" |
+            Where-Object { $_.Name -ne "AppCore.dll" } |
+            Copy-Item -Destination $dist -Force -ErrorAction Stop
 
           # Copy application icon alongside exe (for portable icon loading)
           if (Test-Path "src/app/app_icon.png") {
             Copy-Item "src/app/app_icon.png" "$dist/" -Force
           }
 
-          # Copy application plugins (only *Plugin.dll files, not Qt runtime DLLs)
-          # Multi-config: build/plugins/Release  |  Single-config: build/plugins
+          # Some dependencies are deployed alongside the plugin that imports them.
           $pluginDir = @("build/plugins/Release", "build/plugins") | Where-Object { Test-Path $_ } | Select-Object -First 1
           if ($pluginDir) {
-            New-Item -ItemType Directory -Path "$dist/plugins" -Force | Out-Null
-            Get-ChildItem $pluginDir -Filter "*Plugin.dll" | Copy-Item -Destination "$dist/plugins/" -Force
-            # Also copy supporting DLLs needed by plugins (non-Qt ones not in main dir)
-            Get-ChildItem $pluginDir -Filter "*.dll" | Where-Object { $_.Name -notlike "*Plugin.dll" } | Copy-Item -Destination "$dist/" -Force
+            Get-ChildItem -LiteralPath $pluginDir -File -Filter "*.dll" |
+              Where-Object { $_.Name -notlike "*Plugin.dll" } |
+              Copy-Item -Destination $dist -Force -ErrorAction Stop
           }
 
           # Copy Qt plugins if present (check exe directory for deployed plugins)
@@ -325,8 +330,15 @@ jobs:
             if (Test-Path $src) { Copy-Item $src "$dist/" -Recurse -Force }
           }
 
-          # Copy translations
-          if (Test-Path "translations") { Copy-Item "translations" "$dist/" -Recurse -Force }
+          # Run the staged tool against an isolated profile before creating the MSI.
+          $profileDir = New-Item -ItemType Directory -Path "$stage/check/Config" -Force
+          Set-Content -LiteralPath "$profileDir/Config.ini" -Value "[Settings]", "theme=dark"
+          $result = & "$dist/QtDataUpgrade.exe" --check "$stage/check"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $summary = $result | ConvertFrom-Json -ErrorAction Stop
+          if ($summary.verified -ne 1 -or $summary.changes -ne 0) {
+            throw "Unexpected maintenance check result for the packaged executable."
+          }
 
           # Copy AI Assistant runtime (exclude rebuildable cache/logs) and CV assets.
           if (Test-Path "AIAssistant") {

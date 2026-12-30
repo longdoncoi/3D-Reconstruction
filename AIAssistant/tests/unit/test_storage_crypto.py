@@ -51,9 +51,10 @@ class AesGcmFieldCipherTests(unittest.TestCase):
         with self.assertRaises(StorageDecryptionError):
             cipher.open(sealed, context="task.metadata")
 
-    def test_legacy_plaintext_is_returned_unchanged(self):
+    def test_unsealed_text_is_rejected(self):
         cipher = AesGcmFieldCipher(_KEY)
-        self.assertEqual(cipher.open("old plaintext", context="task.message"), "old plaintext")
+        with self.assertRaises(StorageDecryptionError):
+            cipher.open("old plaintext", context="task.message")
         self.assertFalse(cipher.is_sealed("old plaintext"))
         self.assertFalse(is_sealed("old plaintext"))
 
@@ -201,7 +202,7 @@ class KeyLoadingTests(unittest.TestCase):
             winner = AesGcmFieldCipher(_KEY)
             self.assertEqual(cipher.open(winner.seal("x", context="test"), context="test"), "x")
 
-    def test_a_legacy_windows_local_key_is_migrated_before_use(self):
+    def test_a_raw_windows_default_key_is_rejected_without_modification(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "key"
             path.write_text(f"base64:{_B64_KEY}\n", encoding="ascii")
@@ -211,13 +212,9 @@ class KeyLoadingTests(unittest.TestCase):
             ), mock.patch(
                 "ai_assistant.adapters.persistence.storage_crypto.os_key_protection_available",
                 return_value=True,
-            ), mock.patch(
-                "ai_assistant.adapters.persistence.storage_crypto.protect_local_key",
-                return_value=f"{DPAPI_PREFIX}wrapped",
-            ):
-                cipher = load_storage_cipher({})
-            self.assertEqual(path.read_text(encoding="ascii"), f"{DPAPI_PREFIX}wrapped\n")
-            self.assertEqual(cipher.open(cipher.seal("x", context="test"), context="test"), "x")
+            ), self.assertRaisesRegex(StorageKeyError, "offline DPAPI upgrade"):
+                load_storage_cipher({})
+            self.assertEqual(path.read_text(encoding="ascii"), f"base64:{_B64_KEY}\n")
 
     def test_a_new_windows_local_key_is_never_written_in_plaintext(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -267,34 +264,6 @@ class KeyLoadingTests(unittest.TestCase):
             ):
                 with self.assertRaises(StorageKeyError):
                     load_storage_cipher({})
-
-    def test_a_failed_legacy_key_migration_keeps_the_original_and_closes_the_handle(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "key"
-            original = f"base64:{_B64_KEY}\n"
-            path.write_text(original, encoding="ascii")
-            real_close = os.close
-            with mock.patch(
-                "ai_assistant.adapters.persistence.storage_crypto.storage_key_location",
-                return_value=(path, False),
-            ), mock.patch(
-                "ai_assistant.adapters.persistence.storage_crypto.os_key_protection_available",
-                return_value=True,
-            ), mock.patch(
-                "ai_assistant.adapters.persistence.storage_crypto.protect_local_key",
-                return_value=f"{DPAPI_PREFIX}wrapped",
-            ), mock.patch(
-                "ai_assistant.adapters.persistence.storage_crypto.os.write",
-                side_effect=OSError("disk full"),
-            ), mock.patch(
-                "ai_assistant.adapters.persistence.storage_crypto.os.close",
-                side_effect=real_close,
-            ) as closed:
-                with self.assertRaisesRegex(StorageKeyError, "cannot migrate"):
-                    load_storage_cipher({})
-            self.assertEqual(path.read_text(encoding="ascii"), original)
-            closed.assert_called_once()
-            self.assertFalse(any(path.parent.glob(f".{path.name}.*.tmp")))
 
 
 class DpapiKeyCustodyTests(unittest.TestCase):

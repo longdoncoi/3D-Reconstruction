@@ -348,7 +348,7 @@ class InboundTraceparentOverHttpTests(unittest.TestCase):
                         app, client=("127.0.0.1", 50000),
                         headers={"Authorization": "Bearer test-token"},
                     ) as client:
-                        response = client.post("/a2a/tasks/send", json={
+                        response = client.post("/message:send", json={
                             "capability": "supervisor",
                             "message": {"role": "user",
                                         "parts": [{"kind": "text", "text": "hello"}]},
@@ -358,7 +358,7 @@ class InboundTraceparentOverHttpTests(unittest.TestCase):
                         deadline = time.monotonic() + 5
                         status = None
                         while time.monotonic() < deadline:
-                            payload = client.get(f"/a2a/tasks/{task_id}").json()
+                            payload = client.get(f"/tasks/{task_id}").json()
                             status = payload["task"]["status"]["state"]
                             if status == TaskStatus.COMPLETED:
                                 break

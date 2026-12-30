@@ -5,12 +5,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import parse_qs
 
+from ai_assistant.adapters.http_policy import NoRedirect
 from ai_assistant.adapters.web_search import (
     HtmlWebSearchClient,
     WebSearchChallengeError,
     WebSearchDisabledError,
     WebSearchResponseTooLargeError,
-    _NoRedirect,
     _ResultParser,
     _source_url,
 )
@@ -172,7 +172,7 @@ class HtmlWebSearchClientTests(unittest.TestCase):
             "title": "Plain source", "url": "https://source.test", "snippet": "",
         }])
         self.assertEqual(_source_url("https://source.test/no-query"), "https://source.test/no-query")
-        self.assertIsNone(_NoRedirect().redirect_request(None, None, 302, "", None, "https://other.test"))
+        self.assertIsNone(NoRedirect().redirect_request(None, None, 302, "", None, "https://other.test"))
 
     def test_default_opener_is_constructed_without_network_io(self) -> None:
         client = HtmlWebSearchClient(self._settings())

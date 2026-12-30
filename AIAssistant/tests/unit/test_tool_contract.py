@@ -56,8 +56,10 @@ class ToolSpecMappingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _to_tool_specs([_tool("write_file_typo")])
 
-    def test_a_desktop_alias_resolves_to_the_canonical_restricted_policy(self) -> None:
-        contract = tool_contract_for("app_action_viewer")
+    def test_retired_desktop_tools_have_no_policy(self) -> None:
+        with self.assertRaises(ValueError):
+            tool_contract_for("app_action_viewer")
+        contract = tool_contract_for("application_action")
         self.assertEqual(contract["policy"], "desktop_ack")
         self.assertEqual(contract["classification"], "restricted")
         self.assertFalse(contract["requires_approval"])

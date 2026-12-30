@@ -60,16 +60,8 @@ def resolve_paths(base_dir: Path | str, explicit_data_dir: Path | str | None = N
             data = project
             data_logs = False
 
-    # Legacy migration: use AITraining if AIAssistant doesn't exist yet but AITraining does
-    def _existing_data_path(name: str) -> Path:
-        primary = data / name
-        legacy = project / "AITraining" / name
-        if not primary.exists() and legacy.exists():
-            return legacy
-        return primary
-
-    models_dir = _existing_data_path("Models")
-    cache_dir = _existing_data_path("Cache")
+    models_dir = data / "Models"
+    cache_dir = data / "Cache"
     logs_dir = (data if data_logs else base) / "logs"
     
     docs_dir = project / "Docs"

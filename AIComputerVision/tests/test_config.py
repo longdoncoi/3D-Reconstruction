@@ -6,7 +6,6 @@ import unittest
 from pathlib import Path
 
 from cvtrain.config import (
-    DEFAULT_MODELS,
     MANIFEST_NAME,
     MODEL_REGISTRY,
     PACKAGE_DIR,
@@ -42,9 +41,15 @@ class ModelSpecTests(unittest.TestCase):
 
 
 class ResolveModelsTests(unittest.TestCase):
-    def test_empty_selection_defaults(self) -> None:
-        self.assertEqual(resolve_models(()), DEFAULT_MODELS)
-        self.assertEqual(resolve_models(None), DEFAULT_MODELS)
+    def test_empty_selection_is_rejected(self) -> None:
+        self.assertEqual(TrainConfig().models, ())
+        for selection in ((), None):
+            with self.assertRaisesRegex(ValueError, "no model selected"):
+                resolve_models(selection)
+
+    def test_an_empty_registry_does_not_fall_back_to_builtins(self) -> None:
+        with self.assertRaisesRegex(ValueError, "unknown model key"):
+            resolve_models(["det"], registry=ModelRegistry())
 
     def test_single_selection(self) -> None:
         self.assertEqual(resolve_models(["det"]), ("det",))
@@ -131,7 +136,6 @@ class ModelRegistryTests(unittest.TestCase):
         self.assertEqual(reg.keys(), ())
         self.assertEqual(reg.values(), ())
         self.assertEqual(reg.items(), ())
-        self.assertEqual(reg.as_dict(), {})
         self.assertNotIn("det", reg)
 
     def test_register_and_lookup(self) -> None:
@@ -145,7 +149,6 @@ class ModelRegistryTests(unittest.TestCase):
         self.assertEqual(reg.keys(), ("custom",))
         self.assertEqual(reg.values(), (spec,))
         self.assertEqual(reg.items(), (("custom", spec),))
-        self.assertEqual(reg.as_dict(), {"custom": spec})
 
     def test_register_type_error(self) -> None:
         reg = ModelRegistry()
@@ -205,7 +208,7 @@ class ModelRegistryTests(unittest.TestCase):
         reg = ModelRegistry([spec])
         self.assertEqual(resolve_models(["custom"], registry=reg), ("custom",))
         # No silent fallback to names the registry does not contain.
-        with self.assertRaisesRegex(ValueError, "legacy default"):
+        with self.assertRaisesRegex(ValueError, "no model selected"):
             resolve_models([], registry=reg)
 
 

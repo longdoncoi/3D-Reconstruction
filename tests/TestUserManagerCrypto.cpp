@@ -19,7 +19,7 @@
  *
  * Covers the P0 security contract:
  *  - fresh hashes are salted PBKDF2 (never bare SHA-256),
- *  - legacy plaintext-hash accounts transparently upgrade at login,
+ *  - old credentials are not accepted at login,
  *  - wrong passwords are rejected for both formats,
  *  - SecretVault round-trips and never stores unprotected secrets verbatim.
  */
@@ -45,6 +45,8 @@ public:
 
 class TestUserManagerCrypto : public QObject {
     Q_OBJECT
+    UserManager m_manager;
+    IUserManager &users = m_manager;
 
 private slots:
     void initTestCase();
@@ -52,7 +54,7 @@ private slots:
     void freshAdminHashUsesPbkdf2();
     void generatedAdminPasswordIsWrittenAndUsable();
     void unwritablePasswordFileRefusesKnownFallback();
-    void legacyHashIsTransparentlyUpgraded();
+    void oldCredentialRequiresResetBeforeCutover();
     void changePasswordFlowRejectsWrongOldPassword();
     void rememberMeProfileAndPasswordReset();
     void userCrudPreferencesAndSecrets();
@@ -64,7 +66,7 @@ private slots:
     void cryptoUtilsHandlesLongKeys();
     void otpStoreExpiryAndClear();
     void secretVaultRoundtrip();
-    void secretVaultLegacyPlaintextPassthrough();
+    void unmarkedSecretsAreRejected();
     void licenseKeysStoredEncrypted();
     void administrationRequiresTheAdminRole();
 
@@ -72,8 +74,8 @@ private:
     /// Sign in as the bootstrap administrator. Every administration operation
     /// is authorised in the core, so a test that exercises one has to hold
     /// the role — exactly like the application does.
-    static bool loginAsAdmin(QString &error) {
-        return UserManager::instance()->login("admin", "1", error);
+    bool loginAsAdmin(QString &error) {
+        return users.login("admin", "1", error);
     }
 
     static QString legacySha256Hex(const QString &password) {
@@ -103,8 +105,8 @@ void TestUserManagerCrypto::freshAdminHashUsesPbkdf2()
     QString ini = dir.path() + "/users.ini";
 
     QString err;
-    QVERIFY(UserManager::instance()->loadConfig(ini));
-    QVERIFY(UserManager::instance()->login("admin", "1", err));
+    QVERIFY(users.loadConfig(ini));
+    QVERIFY(users.login("admin", "1", err));
     QVERIFY(err.isEmpty());
 
     err.clear();
@@ -113,9 +115,9 @@ void TestUserManagerCrypto::freshAdminHashUsesPbkdf2()
     QSettings stored(ini, QSettings::IniFormat);
     const QString hash = stored.value("User_admin/password_hash").toString();
     QVERIFY(hash.startsWith("pbkdf2$100000$"));
-    QVERIFY(!UserManager::instance()->login("admin", "wrong-password", err));
+    QVERIFY(!users.login("admin", "wrong-password", err));
     QVERIFY(!err.isEmpty());
-    UserManager::instance()->logout();
+    users.logout();
 }
 
 
@@ -127,7 +129,7 @@ void TestUserManagerCrypto::generatedAdminPasswordIsWrittenAndUsable()
     const QString ini = dir.path() + "/users.ini";
 
     QString err;
-    QVERIFY(UserManager::instance()->loadConfig(ini));
+    QVERIFY(users.loadConfig(ini));
 
     const QString passwordFile = dir.path() + "/admin_initial_password.txt";
     QVERIFY(QFileInfo::exists(passwordFile));
@@ -144,13 +146,13 @@ void TestUserManagerCrypto::generatedAdminPasswordIsWrittenAndUsable()
 
     const QString password = match.captured(1);
     QVERIFY(password.size() >= 20);
-    QVERIFY(UserManager::instance()->login("admin", password, err));
+    QVERIFY(users.login("admin", password, err));
     QVERIFY(err.isEmpty());
-    QVERIFY(UserManager::instance()->isLoggedIn());
-    QVERIFY(UserManager::instance()->allUsernames().contains("admin"));
-    QCOMPARE(UserManager::instance()->userInfo("admin").role, UserRole::Admin);
-    UserManager::instance()->logout();
-    QVERIFY(!UserManager::instance()->isLoggedIn());
+    QVERIFY(users.isLoggedIn());
+    QVERIFY(users.allUsernames().contains("admin"));
+    QCOMPARE(users.userInfo("admin").role, UserRole::Admin);
+    users.logout();
+    QVERIFY(!users.isLoggedIn());
 }
 
 void TestUserManagerCrypto::unwritablePasswordFileRefusesKnownFallback()
@@ -165,13 +167,13 @@ void TestUserManagerCrypto::unwritablePasswordFileRefusesKnownFallback()
 
     const QString ini = dir.path() + "/users.ini";
     QString err;
-    QVERIFY(UserManager::instance()->loadConfig(ini));
-    UserManager::instance()->logout();
-    QVERIFY(!UserManager::instance()->login("admin", "1", err));
+    QVERIFY(users.loadConfig(ini));
+    users.logout();
+    QVERIFY(!users.login("admin", "1", err));
     QVERIFY(!err.isEmpty());
 }
 
-void TestUserManagerCrypto::legacyHashIsTransparentlyUpgraded()
+void TestUserManagerCrypto::oldCredentialRequiresResetBeforeCutover()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -184,14 +186,14 @@ void TestUserManagerCrypto::legacyHashIsTransparentlyUpgraded()
     }
 
     QString err;
-    QVERIFY(UserManager::instance()->loadConfig(ini));
-    QVERIFY(!UserManager::instance()->login("legacy", "wrong1", err));
+    QVERIFY(users.loadConfig(ini));
+    QVERIFY(!users.login("legacy", "wrong1", err));
     QVERIFY(!err.isEmpty());
 
     err.clear();
-    QVERIFY(UserManager::instance()->login("legacy", "LegacyPass1!", err));
+    QVERIFY(!users.login("legacy", "LegacyPass1!", err));
     QSettings stored(ini, QSettings::IniFormat);
-    QVERIFY(stored.value("User_legacy/password_hash").toString().startsWith("pbkdf2$"));
+    QCOMPARE(stored.value("User_legacy/password_hash").toString(), legacySha256Hex("LegacyPass1!"));
 }
 
 void TestUserManagerCrypto::changePasswordFlowRejectsWrongOldPassword()
@@ -200,27 +202,27 @@ void TestUserManagerCrypto::changePasswordFlowRejectsWrongOldPassword()
     QVERIFY(dir.isValid());
     QString ini = dir.path() + "/users.ini";
     QString err;
-    QVERIFY(UserManager::instance()->loadConfig(ini));
+    QVERIFY(users.loadConfig(ini));
     QVERIFY(loginAsAdmin(err));
 
     UserInfo info;
     info.username = "p1";
     info.email    = "p1@example.com";
     info.role     = UserRole::User;
-    QVERIFY(UserManager::instance()->addUser(info, "Secret1!", err));
+    QVERIFY(users.addUser(info, "Secret1!", err));
 
     err.clear();
-    QVERIFY(!UserManager::instance()->changePassword("p1", "not-the-old", "NewPass1!", err));
+    QVERIFY(!users.changePassword("p1", "not-the-old", "NewPass1!", err));
     QVERIFY(!err.isEmpty());
 
     err.clear();
-    QVERIFY(UserManager::instance()->changePassword("p1", "Secret1!", "NewPass1!", err));
+    QVERIFY(users.changePassword("p1", "Secret1!", "NewPass1!", err));
     QVERIFY(err.isEmpty());
 
     err.clear();
-    QVERIFY(!UserManager::instance()->login("p1", "Secret1!", err));
+    QVERIFY(!users.login("p1", "Secret1!", err));
     err.clear();
-    QVERIFY(UserManager::instance()->login("p1", "NewPass1!", err));
+    QVERIFY(users.login("p1", "NewPass1!", err));
 }
 
 void TestUserManagerCrypto::rememberMeProfileAndPasswordReset()
@@ -230,28 +232,28 @@ void TestUserManagerCrypto::rememberMeProfileAndPasswordReset()
     const QString ini = dir.path() + "/users.ini";
 
     QString err;
-    QVERIFY(UserManager::instance()->loadConfig(ini));
-    QVERIFY(UserManager::instance()->login("admin", "1", err));
-    QCOMPARE(UserManager::instance()->currentUsername(), QStringLiteral("admin"));
-    QCOMPARE(UserManager::instance()->currentUser().username, QStringLiteral("admin"));
+    QVERIFY(users.loadConfig(ini));
+    QVERIFY(users.login("admin", "1", err));
+    QCOMPARE(users.currentUsername(), QStringLiteral("admin"));
+    QCOMPARE(users.currentUser().username, QStringLiteral("admin"));
 
-    UserManager::instance()->setRememberMe(true, "admin");
-    QVERIFY(UserManager::instance()->isRememberMeEnabled());
-    QCOMPARE(UserManager::instance()->savedUsername(), QStringLiteral("admin"));
-    UserManager::instance()->setRememberMe(false, "admin");
-    QVERIFY(!UserManager::instance()->isRememberMeEnabled());
-    QVERIFY(UserManager::instance()->savedUsername().isEmpty());
+    users.setRememberMe(true, "admin");
+    QVERIFY(users.isRememberMeEnabled());
+    QCOMPARE(users.savedUsername(), QStringLiteral("admin"));
+    users.setRememberMe(false, "admin");
+    QVERIFY(!users.isRememberMeEnabled());
+    QVERIFY(users.savedUsername().isEmpty());
 
     // The avatar is a self-service field: updateProfile() writes it, and the
     // core refuses to write it for somebody else's account.
     QString profileError;
     AuthError profileCode = AuthError::None;
-    QVERIFY(UserManager::instance()->updateProfile(
+    QVERIFY(users.updateProfile(
         "admin", QString(), QStringLiteral("/tmp/avatar.png"), profileError, &profileCode));
     QVERIFY(profileError.isEmpty());
-    QCOMPARE(UserManager::instance()->userInfo("admin").avatarPath,
+    QCOMPARE(users.userInfo("admin").avatarPath,
              QStringLiteral("/tmp/avatar.png"));
-    QVERIFY(!UserManager::instance()->updateProfile(
+    QVERIFY(!users.updateProfile(
         "missing", QString(), QStringLiteral("/tmp/none.png"), profileError, &profileCode));
     QCOMPARE(profileCode, AuthError::UserNotFound);
 
@@ -260,20 +262,20 @@ void TestUserManagerCrypto::rememberMeProfileAndPasswordReset()
     // password just because they hold the service.
     QString resetError;
     AuthError resetCode = AuthError::None;
-    QVERIFY(!UserManager::instance()->resetPassword("admin@example.com", "NewPass1!",
+    QVERIFY(!users.resetPassword("admin@example.com", "NewPass1!",
                                                     resetError, &resetCode));
     QCOMPARE(resetCode, AuthError::ResetNotAuthorized);
     QVERIFY(!resetError.isEmpty());
 
     // The proof is granted by a verified OTP (see otpLifecycleUsesInjectedMail
     // for the full flow) and is single-use.
-    QVERIFY(!UserManager::instance()->verifyOtp("admin@example.com", "no-such-code"));
-    UserManager::instance()->logout();
-    QVERIFY(!UserManager::instance()->isLoggedIn());
+    QVERIFY(!users.verifyOtp("admin@example.com", "no-such-code"));
+    users.logout();
+    QVERIFY(!users.isLoggedIn());
 
     // The refused reset did not change the password.
     err.clear();
-    QVERIFY(UserManager::instance()->login("admin", "1", err));
+    QVERIFY(users.login("admin", "1", err));
     QVERIFY(err.isEmpty());
 }
 
@@ -283,7 +285,7 @@ void TestUserManagerCrypto::userCrudPreferencesAndSecrets()
     QVERIFY(dir.isValid());
     const QString ini = dir.path() + "/users.ini";
     QString err;
-    QVERIFY(UserManager::instance()->loadConfig(ini));
+    QVERIFY(users.loadConfig(ini));
     // Administration is authorised in the core: the session must hold the
     // administrator role before any of it is allowed.
     QVERIFY(loginAsAdmin(err));
@@ -294,54 +296,54 @@ void TestUserManagerCrypto::userCrudPreferencesAndSecrets()
     user.role = UserRole::User;
 
     AuthError code = AuthError::None;
-    QVERIFY(!UserManager::instance()->addUser(user, "123", err, &code));
+    QVERIFY(!users.addUser(user, "123", err, &code));
     QVERIFY(code == AuthError::WeakPassword);
     err.clear();
     code = AuthError::None;
-    QVERIFY(UserManager::instance()->addUser(user, "Secret1!", err, &code));
+    QVERIFY(users.addUser(user, "Secret1!", err, &code));
     QVERIFY(code == AuthError::None);
-    QVERIFY(UserManager::instance()->allUsernames().contains("p1"));
-    QCOMPARE(UserManager::instance()->userInfo("p1").email, QStringLiteral("p1@example.com"));
+    QVERIFY(users.allUsernames().contains("p1"));
+    QCOMPARE(users.userInfo("p1").email, QStringLiteral("p1@example.com"));
 
     err.clear();
     code = AuthError::None;
-    QVERIFY(!UserManager::instance()->addUser(user, "Secret1!", err, &code));
+    QVERIFY(!users.addUser(user, "Secret1!", err, &code));
     QVERIFY(code == AuthError::UserExists);
 
     UserInfo missing;
     missing.username = "missing";
-    QVERIFY(!UserManager::instance()->updateUser(missing, err));
+    QVERIFY(!users.updateUser(missing, err));
     user.email = "p1-new@example.com";
-    QVERIFY(UserManager::instance()->updateUser(user, err));
-    QCOMPARE(UserManager::instance()->userInfo("p1").email, QStringLiteral("p1-new@example.com"));
+    QVERIFY(users.updateUser(user, err));
+    QCOMPARE(users.userInfo("p1").email, QStringLiteral("p1-new@example.com"));
 
     // An administrator cannot delete the account it is signed in as.
     err.clear();
-    QVERIFY(!UserManager::instance()->deleteUser("admin", err));
+    QVERIFY(!users.deleteUser("admin", err));
     QVERIFY(!err.isEmpty());
 
     err.clear();
     QVERIFY(loginAsAdmin(err));
-    QVERIFY(!UserManager::instance()->deleteUser("missing", err));
-    QVERIFY(UserManager::instance()->deleteUser("p1", err));
-    QVERIFY(!UserManager::instance()->allUsernames().contains("p1"));
+    QVERIFY(!users.deleteUser("missing", err));
+    QVERIFY(users.deleteUser("p1", err));
+    QVERIFY(!users.allUsernames().contains("p1"));
 
-    UserManager::instance()->setUserPref("admin", "theme", "dark");
-    QCOMPARE(UserManager::instance()->getUserPref("admin", "theme", "light"),
+    users.setUserPref("admin", "theme", "dark");
+    QCOMPARE(users.getUserPref("admin", "theme", "light"),
              QStringLiteral("dark"));
-    UserManager::instance()->setUserPref("", "theme", "dark");
-    QCOMPARE(UserManager::instance()->getUserPref("", "theme", "fallback"),
+    users.setUserPref("", "theme", "dark");
+    QCOMPARE(users.getUserPref("", "theme", "fallback"),
              QStringLiteral("fallback"));
-    QCOMPARE(UserManager::instance()->getUserPref("admin", "missing", "fallback"),
+    QCOMPARE(users.getUserPref("admin", "missing", "fallback"),
              QStringLiteral("fallback"));
 
-    UserManager::instance()->setUserSecret("admin", "mail_password", "s3cret");
-    QCOMPARE(UserManager::instance()->getUserSecret("admin", "mail_password", ""),
+    users.setUserSecret("admin", "mail_password", "s3cret");
+    QCOMPARE(users.getUserSecret("admin", "mail_password", ""),
              QStringLiteral("s3cret"));
-    QCOMPARE(UserManager::instance()->getUserSecret("admin", "missing", "fallback"),
+    QCOMPARE(users.getUserSecret("admin", "missing", "fallback"),
              QStringLiteral("fallback"));
-    UserManager::instance()->setUserSecret("", "mail_password", "ignored");
-    QCOMPARE(UserManager::instance()->getUserSecret("", "mail_password", "fallback"),
+    users.setUserSecret("", "mail_password", "ignored");
+    QCOMPARE(users.getUserSecret("", "mail_password", "fallback"),
              QStringLiteral("fallback"));
 }
 
@@ -396,30 +398,30 @@ void TestUserManagerCrypto::otpLifecycleUsesInjectedMail()
     QVERIFY(dir.isValid());
     const QString ini = dir.path() + "/users.ini";
     QString err;
-    UserManager::instance()->setOutgoingMail(nullptr);
-    QVERIFY(UserManager::instance()->loadConfig(ini));
+    m_manager.setOutgoingMail(nullptr);
+    QVERIFY(users.loadConfig(ini));
 
-    QCOMPARE(UserManager::instance()->findUsernameByEmail("ADMIN@EXAMPLE.COM"),
+    QCOMPARE(users.findUsernameByEmail("ADMIN@EXAMPLE.COM"),
              QStringLiteral("admin"));
-    QVERIFY(UserManager::instance()->findUsernameByEmail("missing@example.com").isEmpty());
-    QVERIFY(!UserManager::instance()->sendPasswordResetOtp("missing@example.com", err));
+    QVERIFY(users.findUsernameByEmail("missing@example.com").isEmpty());
+    QVERIFY(!users.sendPasswordResetOtp("missing@example.com", err));
     QVERIFY(!err.isEmpty());
     err.clear();
-    QVERIFY(!UserManager::instance()->sendPasswordResetOtp("admin@example.com", err));
+    QVERIFY(!users.sendPasswordResetOtp("admin@example.com", err));
     QVERIFY(!err.isEmpty());
 
     FakeOutgoingMail mail;
-    UserManager::instance()->setOutgoingMail(&mail);
+    m_manager.setOutgoingMail(&mail);
     err.clear();
-    QVERIFY(!UserManager::instance()->sendPasswordResetOtp("admin@example.com", err));
+    QVERIFY(!users.sendPasswordResetOtp("admin@example.com", err));
     QVERIFY(err.contains(QStringLiteral("Chưa cấu hình")));
 
-    UserManager::instance()->setSmtpCredentials("sender@example.com", "smtp-secret");
-    QCOMPARE(UserManager::instance()->smtpSenderEmail(), QStringLiteral("sender@example.com"));
-    QCOMPARE(UserManager::instance()->smtpSenderPassword(), QStringLiteral("smtp-secret"));
+    users.setSmtpCredentials("sender@example.com", "smtp-secret");
+    QCOMPARE(users.smtpSenderEmail(), QStringLiteral("sender@example.com"));
+    QCOMPARE(users.smtpSenderPassword(), QStringLiteral("smtp-secret"));
 
     err.clear();
-    QVERIFY(UserManager::instance()->sendPasswordResetOtp("admin@example.com", err));
+    QVERIFY(users.sendPasswordResetOtp("admin@example.com", err));
     QVERIFY(err.isEmpty());
     QCOMPARE(mail.lastFrom, QStringLiteral("sender@example.com"));
     QCOMPARE(mail.lastTo, QStringLiteral("admin@example.com"));
@@ -430,45 +432,45 @@ void TestUserManagerCrypto::otpLifecycleUsesInjectedMail()
     QVERIFY2(match.hasMatch(), qPrintable(mail.lastBody));
     const QString otp = match.captured(1);
 
-    QVERIFY(!UserManager::instance()->verifyOtp("admin@example.com", "000000"));
-    QVERIFY(UserManager::instance()->verifyOtp("admin@example.com", otp));
-    QVERIFY(!UserManager::instance()->verifyOtp("admin@example.com", otp)); // one-shot
-    QVERIFY(!UserManager::instance()->verifyOtp("missing@example.com", otp));
+    QVERIFY(!users.verifyOtp("admin@example.com", "000000"));
+    QVERIFY(users.verifyOtp("admin@example.com", otp));
+    QVERIFY(!users.verifyOtp("admin@example.com", otp)); // one-shot
+    QVERIFY(!users.verifyOtp("missing@example.com", otp));
 
     // The verified code granted a proof of ownership: the reset that follows
     // changes the password of the account owning the e-mail — the caller does
     // not decide who may reset what.
     QString resetError;
     AuthError resetCode = AuthError::None;
-    QVERIFY(UserManager::instance()->resetPassword("admin@example.com", "NewPass1!",
+    QVERIFY(users.resetPassword("admin@example.com", "NewPass1!",
                                                     resetError, &resetCode));
     QVERIFY(resetError.isEmpty());
     QCOMPARE(resetCode, AuthError::None);
 
     // The proof is single-use: a second reset is refused.
     resetError.clear();
-    QVERIFY(!UserManager::instance()->resetPassword("admin@example.com", "NewPass2!",
+    QVERIFY(!users.resetPassword("admin@example.com", "NewPass2!",
                                                     resetError, &resetCode));
     QCOMPARE(resetCode, AuthError::ResetNotAuthorized);
 
     // The new password is in force, the old one is not.
     QString loginError;
-    QVERIFY(!UserManager::instance()->login("admin", "1", loginError));
-    QVERIFY(UserManager::instance()->login("admin", "NewPass1!", loginError));
+    QVERIFY(!users.login("admin", "1", loginError));
+    QVERIFY(users.login("admin", "NewPass1!", loginError));
 
     // The policy is the same as for changePassword().
-    UserManager::instance()->setSmtpCredentials("sender@example.com", "smtp-secret");
-    QVERIFY(UserManager::instance()->sendPasswordResetOtp("admin@example.com", err));
+    users.setSmtpCredentials("sender@example.com", "smtp-secret");
+    QVERIFY(users.sendPasswordResetOtp("admin@example.com", err));
     const QRegularExpressionMatch second =
         QRegularExpression(QStringLiteral("<b>(\\d{6})</b>")).match(mail.lastBody);
     QVERIFY2(second.hasMatch(), qPrintable(mail.lastBody));
-    QVERIFY(UserManager::instance()->verifyOtp("admin@example.com", second.captured(1)));
+    QVERIFY(users.verifyOtp("admin@example.com", second.captured(1)));
     resetError.clear();
-    QVERIFY(!UserManager::instance()->resetPassword("admin@example.com", "123",
+    QVERIFY(!users.resetPassword("admin@example.com", "123",
                                                     resetError, &resetCode));
     QCOMPARE(resetCode, AuthError::WeakPassword);
 
-    UserManager::instance()->setOutgoingMail(nullptr);
+    m_manager.setOutgoingMail(nullptr);
 }
 
 void TestUserManagerCrypto::passwordResetNeedsAnExistingAccount()
@@ -479,35 +481,35 @@ void TestUserManagerCrypto::passwordResetNeedsAnExistingAccount()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     QString err;
-    UserManager::instance()->setOutgoingMail(nullptr);
-    QVERIFY(UserManager::instance()->loadConfig(dir.path() + "/users.ini"));
+    m_manager.setOutgoingMail(nullptr);
+    QVERIFY(users.loadConfig(dir.path() + "/users.ini"));
     QVERIFY(loginAsAdmin(err));
 
     UserInfo user;
     user.username = "goner";
     user.email = "goner@example.com";
     user.role = UserRole::User;
-    QVERIFY(UserManager::instance()->addUser(user, "Secret1!", err));
+    QVERIFY(users.addUser(user, "Secret1!", err));
 
     FakeOutgoingMail mail;
-    UserManager::instance()->setOutgoingMail(&mail);
-    UserManager::instance()->setSmtpCredentials("sender@example.com", "smtp-secret");
-    QVERIFY(UserManager::instance()->sendPasswordResetOtp("goner@example.com", err));
+    m_manager.setOutgoingMail(&mail);
+    users.setSmtpCredentials("sender@example.com", "smtp-secret");
+    QVERIFY(users.sendPasswordResetOtp("goner@example.com", err));
     const QRegularExpressionMatch match =
         QRegularExpression(QStringLiteral("<b>(\\d{6})</b>")).match(mail.lastBody);
     QVERIFY2(match.hasMatch(), qPrintable(mail.lastBody));
-    QVERIFY(UserManager::instance()->verifyOtp("goner@example.com", match.captured(1)));
+    QVERIFY(users.verifyOtp("goner@example.com", match.captured(1)));
 
     // The account disappears between the proof and the reset.
-    QVERIFY(UserManager::instance()->deleteUser("goner", err));
+    QVERIFY(users.deleteUser("goner", err));
 
     QString resetError;
     AuthError resetCode = AuthError::None;
-    QVERIFY(!UserManager::instance()->resetPassword("goner@example.com", "NewPass1!",
+    QVERIFY(!users.resetPassword("goner@example.com", "NewPass1!",
                                                     resetError, &resetCode));
     QCOMPARE(resetCode, AuthError::UserNotFound);
     QVERIFY(!resetError.isEmpty());
-    UserManager::instance()->setOutgoingMail(nullptr);
+    m_manager.setOutgoingMail(nullptr);
 }
 
 void TestUserManagerCrypto::licenseLifecycleAndKeyLedger(){
@@ -515,63 +517,63 @@ void TestUserManagerCrypto::licenseLifecycleAndKeyLedger(){
     QVERIFY(dir.isValid());
     const QString ini = dir.path() + "/users.ini";
     QString err;
-    QVERIFY(UserManager::instance()->loadConfig(ini));
+    QVERIFY(users.loadConfig(ini));
     QVERIFY(loginAsAdmin(err));
 
     UserInfo user;
     user.username = "licensed";
     user.email = "licensed@example.com";
-    QVERIFY(UserManager::instance()->addUser(user, "Secret1!", err));
+    QVERIFY(users.addUser(user, "Secret1!", err));
 
     AuthError code = AuthError::None;
-    QVERIFY(!UserManager::instance()->activateTrial("missing", err, &code));
+    QVERIFY(!users.activateTrial("missing", err, &code));
     QVERIFY(code == AuthError::UserNotFound);
-    QVERIFY(UserManager::instance()->needsActivation("licensed"));
-    QCOMPARE(UserManager::instance()->licenseStatusStr("licensed"), QStringLiteral("None"));
-    QVERIFY(UserManager::instance()->isLicenseExpired("licensed"));
-    QCOMPARE(UserManager::instance()->daysRemaining("licensed"), 0);
-    QVERIFY(!UserManager::instance()->needsActivation("missing"));
-    QVERIFY(UserManager::instance()->isLicenseExpired("missing"));
-    QCOMPARE(UserManager::instance()->daysRemaining("missing"), 0);
+    QVERIFY(users.needsActivation("licensed"));
+    QCOMPARE(users.licenseStatusStr("licensed"), QStringLiteral("None"));
+    QVERIFY(users.isLicenseExpired("licensed"));
+    QCOMPARE(users.daysRemaining("licensed"), 0);
+    QVERIFY(!users.needsActivation("missing"));
+    QVERIFY(users.isLicenseExpired("missing"));
+    QCOMPARE(users.daysRemaining("missing"), 0);
 
     err.clear();
-    QVERIFY(UserManager::instance()->activateTrial("licensed", err, &code));
-    QVERIFY(!UserManager::instance()->needsActivation("licensed"));
-    QVERIFY(!UserManager::instance()->isLicenseExpired("licensed"));
-    QVERIFY(UserManager::instance()->daysRemaining("licensed") > 0);
-    QCOMPARE(UserManager::instance()->licenseStatusStr("licensed"), QStringLiteral("Trial"));
-    QVERIFY(!UserManager::instance()->activateTrial("licensed", err, &code));
+    QVERIFY(users.activateTrial("licensed", err, &code));
+    QVERIFY(!users.needsActivation("licensed"));
+    QVERIFY(!users.isLicenseExpired("licensed"));
+    QVERIFY(users.daysRemaining("licensed") > 0);
+    QCOMPARE(users.licenseStatusStr("licensed"), QStringLiteral("Trial"));
+    QVERIFY(!users.activateTrial("licensed", err, &code));
     QVERIFY(code == AuthError::AlreadyActivated);
 
-    const QString key = UserManager::instance()->generateLicenseKey();
+    const QString key = users.generateLicenseKey();
     QVERIFY(!key.isEmpty());
-    QVERIFY(UserManager::instance()->availableLicenseKeys().contains(key));
-    UserManager::instance()->saveConfig();
+    QVERIFY(users.availableLicenseKeys().contains(key));
+    users.saveConfig();
 
     // Persisted key inventory survives a reload.
-    QVERIFY(UserManager::instance()->loadConfig(ini));
+    QVERIFY(users.loadConfig(ini));
     QVERIFY(loginAsAdmin(err));
-    QVERIFY(UserManager::instance()->availableLicenseKeys().contains(key));
+    QVERIFY(users.availableLicenseKeys().contains(key));
 
-    QVERIFY(!UserManager::instance()->activateLicenseKey("missing", key, err, &code));
+    QVERIFY(!users.activateLicenseKey("missing", key, err, &code));
     QVERIFY(code == AuthError::UserNotFound);
-    QVERIFY(!UserManager::instance()->activateLicenseKey("licensed", "bad-key", err, &code));
+    QVERIFY(!users.activateLicenseKey("licensed", "bad-key", err, &code));
     QVERIFY(code == AuthError::InvalidKey);
-    QVERIFY(UserManager::instance()->activateLicenseKey("licensed", key, err, &code));
-    QCOMPARE(UserManager::instance()->licenseStatusStr("licensed"), QStringLiteral("Activated"));
+    QVERIFY(users.activateLicenseKey("licensed", key, err, &code));
+    QCOMPARE(users.licenseStatusStr("licensed"), QStringLiteral("Activated"));
 
     UserInfo second;
     second.username = "second";
     second.email = "second@example.com";
-    QVERIFY(UserManager::instance()->addUser(second, "Secret1!", err));
-    QVERIFY(!UserManager::instance()->activateLicenseKey("second", key, err, &code));
+    QVERIFY(users.addUser(second, "Secret1!", err));
+    QVERIFY(!users.activateLicenseKey("second", key, err, &code));
     QVERIFY(code == AuthError::KeyAlreadyUsed);
 
-    QVERIFY(!UserManager::instance()->revokeLicenseKey("missing-key", err));
-    QVERIFY(UserManager::instance()->revokeLicenseKey(key, err));
-    QCOMPARE(UserManager::instance()->licenseStatusStr("licensed"), QStringLiteral("None"));
-    QVERIFY(!UserManager::instance()->availableLicenseKeys().contains(key));
-    QVERIFY(!UserManager::instance()->revokeLicenseKey(key, err));
+    QVERIFY(!users.revokeLicenseKey("missing-key", err));
+    QVERIFY(users.revokeLicenseKey(key, err));
+    QCOMPARE(users.licenseStatusStr("licensed"), QStringLiteral("None"));
+    QVERIFY(!users.availableLicenseKeys().contains(key));
+    QVERIFY(!users.revokeLicenseKey(key, err));
 }
 
 void TestUserManagerCrypto::loginErrorCodesAndUnknownUsers()
@@ -580,16 +582,16 @@ void TestUserManagerCrypto::loginErrorCodesAndUnknownUsers()
     QVERIFY(dir.isValid());
     const QString ini = dir.path() + "/users.ini";
     QString err;
-    QVERIFY(UserManager::instance()->loadConfig(ini));
+    QVERIFY(users.loadConfig(ini));
 
     AuthError code = AuthError::None;
-    QVERIFY(!UserManager::instance()->login("missing", "whatever", err, &code));
+    QVERIFY(!users.login("missing", "whatever", err, &code));
     QVERIFY(code == AuthError::UserNotFound);
-    QCOMPARE(IUserManager::authErrorKey(code), QStringLiteral("auth.no_user"));
+    QCOMPARE(authErrorKey(code), QStringLiteral("auth.no_user"));
 
     err.clear();
     code = AuthError::None;
-    QVERIFY(!UserManager::instance()->login("admin", "wrong", err, &code));
+    QVERIFY(!users.login("admin", "wrong", err, &code));
     QVERIFY(code == AuthError::WrongPassword);
 
     err.clear();
@@ -598,18 +600,18 @@ void TestUserManagerCrypto::loginErrorCodesAndUnknownUsers()
     // errors (unknown user, wrong old password, weak password) are still
     // reachable. A session without the role is refused before any of them.
     QVERIFY(loginAsAdmin(err));
-    QVERIFY(!UserManager::instance()->changePassword("missing", "1", "NewPass1!", err, &code));
+    QVERIFY(!users.changePassword("missing", "1", "NewPass1!", err, &code));
     QVERIFY(code == AuthError::UserNotFound);
-    QVERIFY(!UserManager::instance()->changePassword("admin", "wrong", "NewPass1!", err, &code));
+    QVERIFY(!users.changePassword("admin", "wrong", "NewPass1!", err, &code));
     QVERIFY(code == AuthError::WrongPassword);
-    QVERIFY(!UserManager::instance()->changePassword("admin", "1", "123", err, &code));
+    QVERIFY(!users.changePassword("admin", "1", "123", err, &code));
     QVERIFY(code == AuthError::WeakPassword);
-    QVERIFY(UserManager::instance()->changePassword("admin", "1", "NewPass1!", err, &code));
+    QVERIFY(users.changePassword("admin", "1", "NewPass1!", err, &code));
 
     err.clear();
-    QVERIFY(!UserManager::instance()->login("admin", "1", err));
+    QVERIFY(!users.login("admin", "1", err));
     err.clear();
-    QVERIFY(UserManager::instance()->login("admin@example.com", "NewPass1!", err));
+    QVERIFY(users.login("admin@example.com", "NewPass1!", err));
 }
 
 void TestUserManagerCrypto::cryptoUtilsHandlesLongKeys()
@@ -662,12 +664,12 @@ void TestUserManagerCrypto::secretVaultRoundtrip()
     QVERIFY(SecretVault::decrypt(QStringLiteral("enc1:bm90LWEtdmFsaWQtYmxvYg==")).isEmpty());
 }
 
-void TestUserManagerCrypto::secretVaultLegacyPlaintextPassthrough()
+void TestUserManagerCrypto::unmarkedSecretsAreRejected()
 {
-    // Values written before the vault existed are passed through so old
-    // Config.ini files keep working until the next save migrates them.
-    QCOMPARE(SecretVault::decrypt("old-plaintext"), QLatin1String("old-plaintext"));
-    QCOMPARE(SecretVault::decrypt("plain:abc"), QLatin1String("abc"));
+    QVERIFY(SecretVault::decrypt("old-plaintext").isEmpty());
+#ifdef Q_OS_WIN
+    QVERIFY(SecretVault::decrypt("plain:abc").isEmpty());
+#endif
     QVERIFY(SecretVault::decrypt("").isEmpty());
 }
 
@@ -677,27 +679,17 @@ void TestUserManagerCrypto::licenseKeysStoredEncrypted()
     QVERIFY(dir.isValid());
     const QString ini = dir.path() + "/users.ini";
 
-    // Seed the legacy plaintext format: key list + plaintext key in paths.
-    {
-        QSettings seed(ini, QSettings::IniFormat);
-        seed.setValue("LicenseKeys/keys", QStringList{"LEGACY-KEY-XYZ"});
-        seed.setValue("LicenseKeys/LEGACY-KEY-XYZ_used", true);
-        seed.setValue("LicenseKeys/LEGACY-KEY-XYZ_user", "admin");
-        seed.sync();
-    }
-
-    QVERIFY(UserManager::instance()->loadConfig(ini));
+    QVERIFY(users.loadConfig(ini));
     QString err;
     QVERIFY(loginAsAdmin(err));
-
-    // The legacy key survives the migration in memory...
-    QVERIFY(UserManager::instance()->availableLicenseKeys().contains("LEGACY-KEY-XYZ"));
-
-    // ...and new keys work through the normal generation flow.
-    const QString fresh = UserManager::instance()->generateLicenseKey();
+    const QString fresh = users.generateLicenseKey();
     QVERIFY(!fresh.isEmpty());
-    QVERIFY(UserManager::instance()->availableLicenseKeys().contains(fresh));
-    UserManager::instance()->saveConfig();
+    QVERIFY(users.availableLicenseKeys().contains(fresh));
+    QVERIFY(users.activateLicenseKey("admin", fresh, err));
+    users.saveConfig();
+    QVERIFY(users.loadConfig(ini));
+    QVERIFY(loginAsAdmin(err));
+    QCOMPARE(users.currentUser().licenseKey, fresh);
 
     // The persisted INI must contain no plaintext keys — values are DPAPI
     // blobs and paths are hashed.
@@ -705,7 +697,6 @@ void TestUserManagerCrypto::licenseKeysStoredEncrypted()
     QVERIFY(f.open(QIODevice::ReadOnly));
     const QString content = QString::fromUtf8(f.readAll());
     f.close();
-    QVERIFY(!content.contains("LEGACY-KEY-XYZ"));
     QVERIFY(!content.contains(fresh));
     QVERIFY(content.contains("enc1:"));
 }
@@ -718,7 +709,7 @@ void TestUserManagerCrypto::administrationRequiresTheAdminRole()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     QString err;
-    QVERIFY(UserManager::instance()->loadConfig(dir.path() + "/users.ini"));
+    QVERIFY(users.loadConfig(dir.path() + "/users.ini"));
 
     UserInfo plain;
     plain.username = "member";
@@ -728,40 +719,40 @@ void TestUserManagerCrypto::administrationRequiresTheAdminRole()
     AuthError code = AuthError::None;
 
     // ── No session at all: every administration operation is refused ────────
-    QVERIFY(!UserManager::instance()->addUser(plain, "Secret1!", err, &code));
+    QVERIFY(!users.addUser(plain, "Secret1!", err, &code));
     QCOMPARE(code, AuthError::NotAuthorized);
-    QVERIFY(UserManager::instance()->allUsernames(&code).isEmpty());
+    QVERIFY(users.allUsernames(&code).isEmpty());
     QCOMPARE(code, AuthError::NotAuthorized);
-    QVERIFY(!UserManager::instance()->updateUser(plain, err, &code));
+    QVERIFY(!users.updateUser(plain, err, &code));
     QCOMPARE(code, AuthError::NotAuthorized);
-    QVERIFY(!UserManager::instance()->deleteUser("admin", err, &code));
+    QVERIFY(!users.deleteUser("admin", err, &code));
     QCOMPARE(code, AuthError::NotAuthorized);
-    QVERIFY(UserManager::instance()->generateLicenseKey(&code).isEmpty());
+    QVERIFY(users.generateLicenseKey(&code).isEmpty());
     QCOMPARE(code, AuthError::NotAuthorized);
-    QVERIFY(UserManager::instance()->availableLicenseKeys(&code).isEmpty());
+    QVERIFY(users.availableLicenseKeys(&code).isEmpty());
     QCOMPARE(code, AuthError::NotAuthorized);
-    QVERIFY(!UserManager::instance()->revokeLicenseKey("ANY-KEY", err, &code));
+    QVERIFY(!users.revokeLicenseKey("ANY-KEY", err, &code));
     QCOMPARE(code, AuthError::NotAuthorized);
-    QVERIFY(!UserManager::instance()->isAdmin());
+    QVERIFY(!users.isAdmin());
 
     // A non-admin session changes nothing: the account list stays empty, so
     // a plugin cannot even learn which accounts exist.
     QVERIFY(loginAsAdmin(err));
-    QVERIFY(UserManager::instance()->addUser(plain, "Secret1!", err, &code));
+    QVERIFY(users.addUser(plain, "Secret1!", err, &code));
     QCOMPARE(code, AuthError::None);
-    UserManager::instance()->logout();
+    users.logout();
 
-    QVERIFY(UserManager::instance()->login("member", "Secret1!", err));
-    QVERIFY(UserManager::instance()->isLoggedIn());
-    QVERIFY(!UserManager::instance()->isAdmin());
+    QVERIFY(users.login("member", "Secret1!", err));
+    QVERIFY(users.isLoggedIn());
+    QVERIFY(!users.isAdmin());
 
     // A plain account cannot administer, cannot enumerate the accounts, and
     // cannot read another account's record.
-    QVERIFY(UserManager::instance()->allUsernames().isEmpty());
-    QVERIFY(UserManager::instance()->userInfo("admin").username.isEmpty());
-    QVERIFY(!UserManager::instance()->updateUser(plain, err, &code));
+    QVERIFY(users.allUsernames().isEmpty());
+    QVERIFY(users.userInfo("admin").username.isEmpty());
+    QVERIFY(!users.updateUser(plain, err, &code));
     QCOMPARE(code, AuthError::NotAuthorized);
-    QVERIFY(!UserManager::instance()->deleteUser("member", err, &code));
+    QVERIFY(!users.deleteUser("member", err, &code));
     QCOMPARE(code, AuthError::NotAuthorized);
 
     // Every other operation that can touch a *different* account is scoped by
@@ -772,57 +763,57 @@ void TestUserManagerCrypto::administrationRequiresTheAdminRole()
     //   activateTrial       — activation spends a licence, so it is privileged
     //   activateLicenseKey  — same
     AuthError scoped = AuthError::None;
-    QVERIFY(!UserManager::instance()->changePassword(
+    QVERIFY(!users.changePassword(
         "admin", QStringLiteral("Old1!"), QStringLiteral("New1!"), err, &scoped));
     QCOMPARE(scoped, AuthError::NotAuthorized);
-    QVERIFY(!UserManager::instance()->updateProfile(
+    QVERIFY(!users.updateProfile(
         "admin", QStringLiteral("hijack@example.com"), QString(), err, &scoped));
     QCOMPARE(scoped, AuthError::NotAuthorized);
-    QVERIFY(!UserManager::instance()->activateTrial("admin", err, &scoped));
+    QVERIFY(!users.activateTrial("admin", err, &scoped));
     QCOMPARE(scoped, AuthError::NotAuthorized);
-    QVERIFY(!UserManager::instance()->activateLicenseKey(
+    QVERIFY(!users.activateLicenseKey(
         "admin", QStringLiteral("ANY-KEY"), err, &scoped));
     QCOMPARE(scoped, AuthError::NotAuthorized);
 
     // ── The escalation path that made this a hole: a plain account writing
     //    the privileged fields of its own record. updateProfile() is the only
     //    self-service write, and it never touches role/licence state.
-    UserInfo escalated = UserManager::instance()->currentUser();
+    UserInfo escalated = users.currentUser();
     escalated.role = UserRole::Admin;
     escalated.licenseStatus = "Activated";
     escalated.licenseKey = "STOLEN-KEY";
     escalated.licenseExpiry = QDate::currentDate().addYears(5);
-    QVERIFY(!UserManager::instance()->updateUser(escalated, err, &code));
+    QVERIFY(!users.updateUser(escalated, err, &code));
     QCOMPARE(code, AuthError::NotAuthorized);
-    QCOMPARE(UserManager::instance()->currentUser().role, UserRole::User);
+    QCOMPARE(users.currentUser().role, UserRole::User);
 
     // The self-service path works and carries no privilege field.
     QString profileError;
     AuthError profileCode = AuthError::None;
-    QVERIFY(UserManager::instance()->updateProfile(
+    QVERIFY(users.updateProfile(
         "member", QStringLiteral("member-new@example.com"), QString(), profileError, &profileCode));
     QVERIFY(profileError.isEmpty());
-    const UserInfo after = UserManager::instance()->currentUser();
+    const UserInfo after = users.currentUser();
     QCOMPARE(after.email, QStringLiteral("member-new@example.com"));
     QCOMPARE(after.role, UserRole::User);
     QCOMPARE(after.licenseStatus, QStringLiteral("None"));
     QVERIFY(after.licenseKey.isEmpty());
 
     // ── The administrator keeps the full surface ─────────────────────────────
-    UserManager::instance()->logout();
+    users.logout();
     QVERIFY(loginAsAdmin(err));
-    QVERIFY(UserManager::instance()->isAdmin());
-    QVERIFY(UserManager::instance()->allUsernames().contains("member"));
-    QCOMPARE(UserManager::instance()->userInfo("member").email,
+    QVERIFY(users.isAdmin());
+    QVERIFY(users.allUsernames().contains("member"));
+    QCOMPARE(users.userInfo("member").email,
              QStringLiteral("member-new@example.com"));
 
     // The administrator may promote an account — that is the privileged path,
     // and it is the only one.
-    UserInfo promoted = UserManager::instance()->userInfo("member");
+    UserInfo promoted = users.userInfo("member");
     promoted.role = UserRole::Admin;
-    QVERIFY(UserManager::instance()->updateUser(promoted, err, &code));
+    QVERIFY(users.updateUser(promoted, err, &code));
     QCOMPARE(code, AuthError::None);
-    QCOMPARE(UserManager::instance()->userInfo("member").role, UserRole::Admin);
+    QCOMPARE(users.userInfo("member").role, UserRole::Admin);
 }
 
 QTEST_MAIN(TestUserManagerCrypto)

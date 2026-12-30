@@ -329,10 +329,6 @@ void AdminUserManagerDialog::onRevokeLicenseKey() {
     refreshTable();
 }
 
-void AdminUserManagerDialog::onSmtpSettings() {
-    // Handled inline in SMTP tab
-}
-
 void AdminUserManagerDialog::onKeyTableCellClicked(int row, int col) {
     if (col == 3) {
         QTableWidgetItem *item = m_keyTable->item(row, 0);

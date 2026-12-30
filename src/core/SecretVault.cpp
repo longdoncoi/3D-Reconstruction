@@ -19,26 +19,26 @@ constexpr const char *kPlainPrefix = "plain:";
 thread_local bool g_protectionFails = false;
 
 #ifdef Q_OS_WIN
-/// Protects a value with DPAPI (CurrentUser scope). Returns an empty string
-/// when the OS call fails — the caller decides what to do with that.
-QString dpapiProtect(const QString &plainValue)
-{
-    const std::wstring wideValue = plainValue.toStdWString();
-    DATA_BLOB input;
-    input.pbData = reinterpret_cast<BYTE *>(const_cast<wchar_t *>(wideValue.data()));
-    input.cbData = static_cast<DWORD>(wideValue.size() * sizeof(wchar_t));
+constexpr char kStoragePrefix[] = "dpapi:v1:";
+constexpr char kStorageDomain[] = "3d-reconstruction.ai-assistant.storage-key.v1";
 
-    DATA_BLOB output;
-    if (CryptProtectData(&input, L"3D-Reconstruction secret", nullptr, nullptr,
-                         nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output) && output.pbData) {
-        const QByteArray blob(reinterpret_cast<const char *>(output.pbData),
-                              static_cast<int>(output.cbData));
-        LocalFree(output.pbData);
-        return QString::fromLatin1(kEncodedPrefix) + blob.toBase64();
-    }
-    // The OS refused to protect the value.
-    qWarning() << "SecretVault: CryptProtectData failed, error =" << GetLastError();
-    return {};
+QByteArray transformBlob(QByteArrayView data, bool protect, QByteArrayView domain = {})
+{
+    if (data.isEmpty() || (protect && g_protectionFails)) return {};
+    auto blob = [](QByteArrayView value) {
+        return DATA_BLOB{static_cast<DWORD>(value.size()),
+                         reinterpret_cast<BYTE *>(const_cast<char *>(value.data()))};
+    };
+    DATA_BLOB input = blob(data), entropy = blob(domain), output{};
+    auto *extra = domain.isEmpty() ? nullptr : &entropy;
+    const BOOL ok = protect
+        ? CryptProtectData(&input, nullptr, extra, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output)
+        : CryptUnprotectData(&input, nullptr, extra, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output);
+    if (!ok || !output.pbData) return {};
+    const QByteArray result(reinterpret_cast<const char *>(output.pbData), output.cbData);
+    SecureZeroMemory(output.pbData, output.cbData);
+    LocalFree(output.pbData);
+    return result;
 }
 #endif
 
@@ -59,12 +59,10 @@ QString SecretVault::encrypt(const QString &plainValue)
     if (plainValue.isEmpty()) return {};
 
 #ifdef Q_OS_WIN
-    if (g_protectionFails) {
-        qWarning() << "SecretVault: the protection call was forced to fail (test seam).";
-    } else {
-        const QString sealed = dpapiProtect(plainValue);
-        if (!sealed.isEmpty()) return sealed;
-    }
+    const auto raw = QByteArrayView(reinterpret_cast<const char *>(plainValue.utf16()),
+                                    plainValue.size() * sizeof(char16_t));
+    const QByteArray blob = transformBlob(raw, true);
+    if (!blob.isEmpty()) return QString::fromLatin1(kEncodedPrefix) + blob.toBase64();
 #else
     qWarning() << "SecretVault: no OS protection available on this platform; "
                   "storing value marked as unencrypted plaintext.";
@@ -94,49 +92,40 @@ SecretVault::Protection SecretVault::protectionOf(const QString &storedValue)
     if (storedValue.isEmpty()) return Protection::Empty;
     if (storedValue.startsWith(QString::fromLatin1(kEncodedPrefix))) return Protection::Protected;
     if (storedValue.startsWith(QString::fromLatin1(kPlainPrefix))) return Protection::PlaintextMarked;
-    return Protection::LegacyPlaintext;
-}
-
-bool SecretVault::isUnprotected(const QString &storedValue)
-{
-    const Protection protection = protectionOf(storedValue);
-    return protection == Protection::PlaintextMarked
-        || protection == Protection::LegacyPlaintext;
+    return Protection::Invalid;
 }
 
 QString SecretVault::decrypt(const QString &storedValue)
 {
-    if (storedValue.isEmpty()) return {};
-
-    if (!storedValue.startsWith(QString::fromLatin1(kEncodedPrefix))) {
-        if (storedValue.startsWith(QString::fromLatin1(kPlainPrefix)))
-            return storedValue.mid(QString::fromLatin1(kPlainPrefix).size());
-        // Legacy value written before the vault existed: return as-is so old
-        // Config.ini files keep working until the next save migrates them.
-        return storedValue;
-    }
-
 #ifdef Q_OS_WIN
+    if (protectionOf(storedValue) != Protection::Protected) return {};
     const QByteArray blob = QByteArray::fromBase64(
-        storedValue.mid(QString::fromLatin1(kEncodedPrefix).size()).toLatin1());
-    DATA_BLOB input;
-    input.pbData = reinterpret_cast<BYTE *>(const_cast<char *>(blob.constData()));
-    input.cbData = static_cast<DWORD>(blob.size());
-
-    DATA_BLOB output;
-    if (CryptUnprotectData(&input, nullptr, nullptr, nullptr, nullptr,
-                           CRYPTPROTECT_UI_FORBIDDEN, &output) && output.pbData) {
-        const wchar_t *wideData = reinterpret_cast<const wchar_t *>(output.pbData);
-        const QString result = QString::fromWCharArray(
-            wideData, static_cast<qsizetype>(output.cbData / sizeof(wchar_t)));
-        LocalFree(output.pbData);
-        return result;
-    }
-    // Blob unreadable (different user/machine): report empty rather than
-    // surfacing garbage as if it were valid data.
-    qWarning() << "SecretVault: CryptUnprotectData failed, error =" << GetLastError();
-    return {};
+        storedValue.mid(QString::fromLatin1(kEncodedPrefix).size()).toLatin1(),
+        QByteArray::AbortOnBase64DecodingErrors);
+    const auto bytes = transformBlob(blob, false);
+    if (bytes.size() % sizeof(char16_t) != 0) return {};
+    return QString::fromUtf16(reinterpret_cast<const char16_t *>(bytes.constData()),
+                              bytes.size() / sizeof(char16_t));
 #else
-    return {};
+    return protectionOf(storedValue) == Protection::PlaintextMarked
+        ? storedValue.mid(QString::fromLatin1(kPlainPrefix).size()) : QString();
 #endif
 }
+
+#ifdef Q_OS_WIN
+QByteArray SecretVault::protectStorageKey(const QByteArray &key)
+{
+    if (key.size() != 32) return {};
+    const auto blob = transformBlob(key, true, kStorageDomain);
+    return blob.isEmpty() ? QByteArray() : kStoragePrefix + blob.toBase64(QByteArray::Base64UrlEncoding);
+}
+
+QByteArray SecretVault::openStorageKey(const QByteArray &envelope)
+{
+    if (!envelope.startsWith(kStoragePrefix)) return {};
+    const auto blob = QByteArray::fromBase64(envelope.mid(sizeof(kStoragePrefix) - 1),
+                                             QByteArray::Base64UrlEncoding | QByteArray::AbortOnBase64DecodingErrors);
+    const auto key = transformBlob(blob, false, kStorageDomain);
+    return key.size() == 32 ? key : QByteArray();
+}
+#endif

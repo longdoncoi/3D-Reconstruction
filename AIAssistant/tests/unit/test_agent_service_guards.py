@@ -29,7 +29,7 @@ from ai_assistant.agents.service import AgentService
 from ai_assistant.application.coordination import TaskCoordinator
 from ai_assistant.domain.errors import ModelNotLoadedError, NotFoundError
 from ai_assistant.domain.memory import DEFAULT_MEMORY_OWNER
-from ai_assistant.tools.factory import create_tool_registry, platform_executors
+from ai_assistant.tools.factory import create_tool_registry
 
 
 class _Gate:
@@ -378,12 +378,6 @@ class AgentServiceTests(unittest.TestCase):
         service = AgentService()
         self.assertIsNotNone(service.pending_actions)
         self.assertIsNotNone(service.pending_lock)
-
-    def test_platform_executors_returns_dict(self) -> None:
-        """platform_executors returns a dict of executor functions."""
-        executors = platform_executors(create_tool_registry())
-        self.assertIsInstance(executors, dict)
-        self.assertGreater(len(executors), 0)
 
     def test_tool_registry_has_tools(self) -> None:
         """A created tool registry contains registered tools."""

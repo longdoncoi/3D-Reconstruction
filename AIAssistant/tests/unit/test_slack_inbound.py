@@ -12,13 +12,13 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 from urllib.error import URLError
 
+from ai_assistant.adapters.http_policy import NoRedirect
 from ai_assistant.adapters.slack_socket import (
     _HANDLER_ERROR_REPLY,
     _WS_GUID,
     SlackSocketWorker,
     StdlibWebSocket,
     _encode_client_frame,
-    _NoRedirect,
     _SocketStream,
     _validate_handshake,
     open_socket_mode_url,
@@ -216,7 +216,7 @@ class SlackChatHandlerTests(unittest.TestCase):
 
 class StdlibWebSocketTests(unittest.TestCase):
     def test_frame_encoding_and_handshake_validation(self) -> None:
-        self.assertIsNone(_NoRedirect().redirect_request(object(), None, 302, "Found", {}, "https://evil"))
+        self.assertIsNone(NoRedirect().redirect_request(object(), None, 302, "Found", {}, "https://evil"))
         self.assertEqual(len(_encode_client_frame(0x1, b"hi")), 2 + 4 + 2)
         self.assertEqual(len(_encode_client_frame(0x1, b"a" * 200)), 4 + 4 + 200)
         self.assertEqual(len(_encode_client_frame(0x1, b"a" * 70_000)), 10 + 4 + 70_000)

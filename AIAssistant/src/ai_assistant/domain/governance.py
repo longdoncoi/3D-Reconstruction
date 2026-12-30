@@ -53,10 +53,6 @@ REDACTION_KEYS = frozenset({
     "session_id", "request_id", "idempotency_key", "context_id", "contextid",
 })
 
-# Backwards-compatible name for the redaction set. New code should use
-# ``REDACTION_KEYS`` so the distinction from the egress set stays explicit.
-SENSITIVE_KEYS = REDACTION_KEYS
-
 # Keys that are credentials (or capability material) and must never cross the
 # trust boundary. Correlation identifiers deliberately do not appear here:
 # ``session_id``/``idempotency_key`` travel with a remote delegation so the peer
@@ -199,7 +195,6 @@ def has_sensitive_content(value: Any, key: str = "") -> bool:
 __all__ = [
     "EGRESS_SECRET_KEYS",
     "REDACTION_KEYS",
-    "SENSITIVE_KEYS",
     "carries_credential_shape",
     "has_sensitive_content",
     "has_sensitive_keys",

@@ -214,6 +214,10 @@ Chạy ứng dụng sau khi build:
 
 Qt plugins, translations, `AppCore.dll` và runtime DLL cần thiết được deploy cạnh executable bởi các bước `POST_BUILD`.
 
+## Nâng cấp từ bản cũ
+
+Đọc [quy trình chuyển đổi đồng loạt](Docs/UPGRADE.md) trước khi chạy bản mới trên hồ sơ hiện có. Bản này yêu cầu chuyển dữ liệu ngoại tuyến và nâng cấp các bên gọi A2A cùng lúc.
+
 ## Cài đặt AI Assistant
 
 Từ thư mục gốc repository:
@@ -235,16 +239,16 @@ Chọn wheel `llama-cpp-python` phù hợp với phần cứng theo hướng d�
 pip install -r AIComputerVision/requirements.txt
 
 # Kiểm tra môi trường và dữ liệu
-python AIComputerVision/TrainModel.py --check
+python -m AIComputerVision.cvtrain.cli --det --seg --check
 
 # Huấn luyện detection và segmentation
-python AIComputerVision/TrainModel.py --yes
+python -m AIComputerVision.cvtrain.cli --det --seg --yes
 
 # Huấn luyện tracking
-python AIComputerVision/TrainModel.py --track --yes
+python -m AIComputerVision.cvtrain.cli --track --yes
 
 # Kiểm tra provenance của model đã export
-python AIComputerVision/TrainModel.py --verify-manifest
+python -m AIComputerVision.cvtrain.cli --verify-manifest
 ```
 
 Tên model ONNX phải đồng bộ giữa `AIComputerVision/Models/manifest.json`, thư mục `Models/` và `src/include/AIConstants.h`. Model ONNX là Git LFS artifacts; không commit model weight ngoài Git LFS.

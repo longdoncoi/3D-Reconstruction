@@ -105,41 +105,6 @@ def _serializer(cipher: FieldCipher | None) -> Any:
     return EncryptedSerializer(_FieldCipherAdapter(cipher))
 
 
-def _fallback_checkpoint_extension(path: Path) -> Path:
-    """Fallback between .sql and .sqlite if the requested extension doesn't exist."""
-    if not path.exists():
-        if path.suffix == ".sqlite" and path.with_suffix(".sql").exists():
-            return path.with_suffix(".sql")
-        if path.suffix == ".sql" and path.with_suffix(".sqlite").exists():
-            return path.with_suffix(".sqlite")
-    return path
-
-
-def _migrate_legacy_checkpoint(target: Path) -> None:
-    """Migrate legacy project-relative checkpoint.sql to centralized cache directory."""
-    if target.exists():
-        return
-    for legacy_cand in (
-        Path("AIAssistant/Cache/checkpoint.sql"),
-        Path("Cache/checkpoint.sql"),
-        Path.cwd() / "Cache/checkpoint.sql",
-        Path.cwd() / "AIAssistant/Cache/checkpoint.sql",
-    ):
-        if legacy_cand.is_file() and legacy_cand.resolve() != target.resolve():
-            import shutil
-
-            try:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(legacy_cand), str(target))
-                for ext in ("-wal", "-shm"):
-                    wal = legacy_cand.with_name(legacy_cand.name + ext)
-                    if wal.exists():
-                        shutil.move(str(wal), str(target.parent / (target.name + ext)))
-                break
-            except OSError:
-                pass
-
-
 def _resolve_app_data_checkpoint(p: Path, app_data_env: str) -> Path:
     """Resolve checkpoint path inside APP_DATA_DIR."""
     data_root = Path(app_data_env).resolve()
@@ -148,9 +113,7 @@ def _resolve_app_data_checkpoint(p: Path, app_data_env: str) -> Path:
     parts = p.parts
     if parts and parts[0].casefold() == "aiassistant":
         parts = parts[1:]
-    resolved = data_root / Path(*parts)
-    _migrate_legacy_checkpoint(resolved)
-    return _fallback_checkpoint_extension(resolved)
+    return data_root / Path(*parts)
 
 
 def _resolve_checkpoint_path(raw_path: str) -> str:
@@ -184,7 +147,7 @@ def _resolve_checkpoint_path(raw_path: str) -> str:
     else:
         resolved = p
 
-    return str(_fallback_checkpoint_extension(resolved))
+    return str(resolved)
 
 
 def _ensure_parent_directory(path: str) -> None:

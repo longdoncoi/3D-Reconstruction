@@ -8,7 +8,6 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QFile>
-#include <QFileInfo>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QDialog>
@@ -134,7 +133,6 @@ void AITrainDockWidget::startTraining(bool autoConfirm) {
     if (trainProcess->state() == QProcess::NotRunning) {
         auto* paths = m_ctx->services()->getRequired<IAppPaths>();
         if (!paths) return;
-        QString scriptPath = paths->aiComputerVisionDir() + "/" + AppConstants::AIProcessor::trainScript();
         QString modelsPath = paths->modelsDir();
         const QStringList modelFiles = {
             AppConstants::AIProcessor::detectionModelFile(),
@@ -198,14 +196,14 @@ void AITrainDockWidget::startTraining(bool autoConfirm) {
         btnStopTrain->show();
         btnStopTrain->setEnabled(true);
         
-        trainProcess->setWorkingDirectory(QFileInfo(scriptPath).absolutePath());
+        trainProcess->setWorkingDirectory(paths->aiComputerVisionDir());
         
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         env.insert("PYTHONIOENCODING", "utf-8");
         trainProcess->setProcessEnvironment(env);
         
         QStringList args;
-        args << scriptPath << "--yes";
+        args << "-m" << AppConstants::AIProcessor::trainModule() << "--yes";
         if (chkDet->isChecked()) args << "--det";
         if (chkSeg->isChecked()) args << "--seg";
         if (chkTrack->isChecked()) args << "--track";

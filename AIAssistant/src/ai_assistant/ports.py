@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import inspect
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from typing import Any, Protocol
@@ -32,8 +31,7 @@ class LLMBackend(Protocol):
 
     The core owns this interface so neither ``ports`` nor ``agents`` has to
     import the ``ai_assistant.llm`` infrastructure package (import-linter
-    contract 1). ``ai_assistant.llm.contracts`` re-exports it for the adapters
-    that used to define it.
+    contract 1).
     """
 
     @property
@@ -217,9 +215,7 @@ class TaskStore(Protocol):
     def events(self, task_id: str, *, since: int = 0) -> Iterable[dict[str, Any]]:
         """Yield events with an ordering key strictly greater than ``since``.
 
-        ``since`` is a store-native cursor (SQLite rowid); stores without a
-        native cursor may ignore it, in which case the caller falls back to
-        slicing by count.
+        Use the store-native sequence (SQLite rowid) as the cursor.
         """
         ...
 
@@ -228,22 +224,6 @@ class TaskStore(Protocol):
     def prune(self, retention_days: int) -> int:
         """Delete terminal tasks older than ``retention_days``; return the count."""
         ...
-
-
-def store_supports_cursor(events: Any) -> bool:
-    """Whether a store's ``events`` callable accepts the ``since`` cursor.
-
-    The duck-typed fallback used to be detected by catching the ``TypeError``
-    the *call* raised when the store did not know the keyword. That also
-    swallowed a ``TypeError`` raised **inside** the store, and then called the
-    store a second time with the old signature — a real bug in the store
-    turned into "this store is old". The signature is asked instead.
-    """
-    try:
-        parameters = inspect.signature(events).parameters
-    except (TypeError, ValueError):
-        return False
-    return "since" in parameters
 
 
 class ToolCatalogEntry(Protocol):
@@ -503,7 +483,7 @@ class FieldCipher(Protocol):
         ...
 
     def open(self, value: str, *, context: str) -> str:
-        """Return the plaintext, accepting legacy unsealed values unchanged."""
+        """Authenticate the envelope and return the plaintext."""
         ...
 
     def is_sealed(self, value: str) -> bool:

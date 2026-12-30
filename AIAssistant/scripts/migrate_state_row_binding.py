@@ -42,7 +42,8 @@ import sqlite3
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
 from ai_assistant.adapters.persistence.sqlite_store import (
     ROW_BOUND_SCHEMA_VERSION,
@@ -55,7 +56,7 @@ from ai_assistant.adapters.persistence.storage_crypto import (
     is_sealed,
 )
 from ai_assistant.config.paths import get_paths
-from ai_assistant.settings import storage_key
+from scripts.upgrade_state import existing_cipher
 
 TASK_DB_NAME = "tasks.sqlite"
 
@@ -70,26 +71,10 @@ LEGACY_EVENT_CONTEXT = "event.data"
 
 
 def _state_path() -> Path:
-    return get_paths().data_dir / TASK_DB_NAME
-
-
-def _configured_cipher() -> AesGcmFieldCipher:
-    """The cipher the application itself would use.
-
-    Read through the same settings the composition root reads, so the
-    script cannot drift from the application into re-binding the state with a
-    *different* key than the one the app opens it with.
-    """
-    configured = storage_key()
-    if not configured:
-        message = (
-            "no at-rest key is configured: set AI_STORAGE_KEY or AI_STORAGE_KEY_FILE "
-            "before re-binding the local state"
-        )
-        raise StorageCryptoError(message)
-    from ai_assistant.adapters.persistence.storage_crypto import cipher_from_key_text
-
-    return cipher_from_key_text(configured, source="AI_STORAGE_KEY")
+    root = get_paths().data_dir
+    if root.name.casefold() != "aiassistant":
+        root = root / "AIAssistant"
+    return root / "Cache" / TASK_DB_NAME
 
 
 def _rebind_value(
@@ -123,6 +108,8 @@ def _rebind_event(
 ) -> str:
     """Re-seal one event payload with the context of its owning task."""
     context = event_context(task_id)
+    if not is_sealed(value):
+        return cipher.seal(value, context=context)
     try:
         cipher.open(value, context=context)
     except StorageCryptoError:
@@ -229,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.verify:
         return _verify(db_path)
 
-    cipher = _configured_cipher()
+    cipher = existing_cipher()
     rows = _rebind(db_path, cipher)
     print("REBIND OK")
     print(f"  task rows re-bound         : {rows}")

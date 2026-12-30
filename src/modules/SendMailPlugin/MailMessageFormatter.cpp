@@ -1,5 +1,7 @@
 #include "MailMessageFormatter.h"
 
+#include "HtmlUtilities.h"
+
 #include <QRegularExpression>
 #include <QTextDocument>
 
@@ -51,19 +53,11 @@ QString decodeQuotedPrintable(const QString &input)
     return result;
 }
 
-bool looksLikeHtml(const QString &body)
-{
-    static const QRegularExpression htmlTagRe(
-        "<\\s*/?\\s*(html|body|div|p|br|pre|span|table|tr|td|th|blockquote|b|strong|i|em|a)\\b",
-        QRegularExpression::CaseInsensitiveOption);
-    return htmlTagRe.match(body).hasMatch();
-}
-
 QString normalizeMailText(QString body)
 {
     body = decodeQuotedPrintable(body);
 
-    if (looksLikeHtml(body)) {
+    if (HtmlUtilities::looksLikeMailHtml(body)) {
         QTextDocument doc;
         doc.setHtml(body);
         body = doc.toPlainText();
@@ -237,7 +231,7 @@ QString previewHtml(const MailMessage &message, const QString &emptyBodyText)
     if (bodyHtml.isEmpty()) {
         bodyHtml = QString("<p style='color:#64748b;font-style:italic;'>(%1)</p>")
                        .arg(emptyBodyText.toHtmlEscaped());
-    } else if (!looksLikeHtml(bodyHtml)) {
+    } else if (!HtmlUtilities::looksLikeMailHtml(bodyHtml)) {
         bodyHtml = renderMailBodyHtml(normalizeMailText(bodyHtml));
     }
 

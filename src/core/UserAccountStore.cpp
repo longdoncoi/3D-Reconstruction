@@ -1,6 +1,7 @@
 #include "UserAccountStore.h"
 
 #include "CryptoUtils.h"
+#include "SecretVault.h"
 
 #include <QDate>
 #include <QDebug>
@@ -24,7 +25,7 @@ void UserAccountStore::load()
         user.email = m_settings->value(section + "/email").toString();
         user.role = m_settings->value(section + "/role", "User").toString() == "Admin"
                         ? UserRole::Admin : UserRole::User;
-        user.licenseKey = m_settings->value(section + "/license_key").toString();
+        user.licenseKey = SecretVault::decrypt(m_settings->value(section + "/license_key").toString());
         user.licenseStatus = m_settings->value(section + "/license_status", "None").toString();
         const QString expiry = m_settings->value(section + "/license_expiry").toString();
         const QString trial = m_settings->value(section + "/trial_start").toString();
@@ -50,7 +51,14 @@ void UserAccountStore::save()
         m_settings->setValue(section + "/email", user.email);
         m_settings->setValue(section + "/role",
                              user.role == UserRole::Admin ? "Admin" : "User");
-        m_settings->setValue(section + "/license_key", user.licenseKey);
+        const auto licensePath = section + "/license_key";
+        const auto previous = m_settings->value(licensePath).toString();
+        if (!user.licenseKey.isEmpty()) {
+            const auto sealed = SecretVault::encrypt(user.licenseKey);
+            if (!sealed.isEmpty()) m_settings->setValue(licensePath, sealed);
+        } else if (!previous.isEmpty() && !SecretVault::decrypt(previous).isEmpty()) {
+            m_settings->remove(licensePath);
+        }
         m_settings->setValue(section + "/license_status", user.licenseStatus);
         m_settings->setValue(section + "/license_expiry",
                              user.licenseExpiry.isValid()

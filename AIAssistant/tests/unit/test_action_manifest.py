@@ -44,8 +44,8 @@ class ManifestContractTests(unittest.TestCase):
     def test_steps_without_evidence_are_not_blocked(self):
         self.assertIsNone(step_matches_action("Đọc file README", "viewer.load_2d"))
 
-    def test_alias_resolves_to_canonical(self):
-        self.assertEqual(canonical_action("mail.inbox"), "mail.open")
+    def test_retired_action_is_rejected(self):
+        self.assertIsNone(canonical_action("mail.inbox"))
 
     def test_trace_tool_name_qualifies_desktop_actions(self):
         self.assertEqual(
@@ -61,7 +61,7 @@ class ManifestContractTests(unittest.TestCase):
             "application_action:viewer.load_dicom",
         )
         self.assertEqual(
-            trace_tool_name("application_action", {"action": "mail.inbox"}),
+            trace_tool_name("application_action", {"action": "mail.open"}),
             "application_action:mail.open",
         )
         self.assertEqual(trace_tool_name("application_action"), "application_action")

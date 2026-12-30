@@ -89,7 +89,7 @@ jobs:
         run: python -m mypy
 
       - name: Syntax check
-        run: python -m compileall -q AIComputerVision/cvtrain AIComputerVision/TrainModel.py AIComputerVision/tests AIComputerVision/scripts
+        run: python -m compileall -q AIComputerVision/cvtrain AIComputerVision/tests AIComputerVision/scripts
 
       - name: "Unit tests (coverage gate: 100%)"
         working-directory: AIComputerVision

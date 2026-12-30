@@ -23,7 +23,6 @@ public:
     explicit ChatBotDockWidget(IAppContext* ctx, QObject* parent = nullptr);
 
     QDockWidget* dockWidget() const { return m_dockWidget; }
-    QSplitter* chatSplitter() const { return m_chatSplitter; }
     QWidget* sessionPanel() const { return m_sessionPanel; }
     QListWidget* sessionListWidget() const { return m_sessionListWidget; }
     QToolButton* btnToggleHistory() const { return m_btnToggleHistory; }

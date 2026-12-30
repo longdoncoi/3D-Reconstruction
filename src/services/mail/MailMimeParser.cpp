@@ -1,5 +1,7 @@
 #include "MailMimeParser.h"
 
+#include "HtmlUtilities.h"
+
 #include <QRegularExpression>
 
 namespace {
@@ -181,14 +183,6 @@ struct DecodedBody {
     int score = 0;
 };
 
-bool looksLikeHtml(const QString &body)
-{
-    static const QRegularExpression htmlTagRe(
-        "<\\s*/?\\s*(html|body|div|p|br|pre|span|table|tr|td|th|blockquote|b|strong|i|em|a)\\b",
-        QRegularExpression::CaseInsensitiveOption);
-    return htmlTagRe.match(body).hasMatch();
-}
-
 QList<QString> splitMimeParts(const QString &body, const QString &boundary)
 {
     QList<QString> parts;
@@ -257,7 +251,7 @@ DecodedBody extractBestBody(const QString &headers, const QString &body)
         decoded = normalizeNewlines(decoded).trimmed();
         if (decoded.isEmpty()) return {};
 
-        const bool isHtml = type == "text/html" || looksLikeHtml(decoded);
+        const bool isHtml = type == "text/html" || HtmlUtilities::looksLikeMailHtml(decoded);
         return {decoded, isHtml, isHtml ? 100 : 50};
     }
 
@@ -373,7 +367,7 @@ MailMessage parseFetchedMessage(const QString &uid, const QString &raw)
                                               headerValue(headers, "Content-Transfer-Encoding"),
                                               charset.isEmpty() ? QStringLiteral("utf-8") : charset);
         decodedBody.body = normalizeNewlines(decodedBody.body).trimmed();
-        decodedBody.isHtml = looksLikeHtml(decodedBody.body);
+        decodedBody.isHtml = HtmlUtilities::looksLikeMailHtml(decodedBody.body);
     }
 
     if (decodedBody.body.trimmed().isEmpty()) {

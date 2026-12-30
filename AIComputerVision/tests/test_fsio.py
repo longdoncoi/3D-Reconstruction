@@ -143,6 +143,22 @@ class AtomicWriteTextTests(unittest.TestCase):
         self.assertIn("permission denied", str(ctx.exception))
 
 
+class AtomicPublishTests(unittest.TestCase):
+    def test_failed_file_sync_preserves_the_previous_artifact(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dst = root / "source", root / "target"
+            src.write_bytes(b"new")
+            dst.write_bytes(b"old")
+            for operation, args in ((atomic_write_text, (dst, "new")), (atomic_copy, (src, dst))):
+                with self.subTest(operation=operation.__name__):
+                    with mock.patch("cvtrain.fsio.os.fsync", side_effect=OSError("sync failed")):
+                        with self.assertRaisesRegex(StorageError, "sync failed"):
+                            operation(*args)
+                    self.assertEqual(dst.read_bytes(), b"old")
+                    self.assertEqual(_leftovers(root), [])
+
+
 class AtomicCopyTests(unittest.TestCase):
     def test_copies_bytes_and_replaces_target(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -26,11 +26,6 @@ class ToolRegistry:
         self._models = None
         self._grammar = None
 
-    def register_all(self, tools: list[ToolDefinition]) -> None:
-        """Register a list of tools."""
-        for tool in tools:
-            self.register(tool)
-
     def get(self, tool_name: str) -> ToolDefinition | None:
         """Retrieve a tool by name."""
         return self._tools.get(tool_name)
@@ -43,28 +38,23 @@ class ToolRegistry:
         """Return all registered tool names."""
         return list(self._tools.keys())
 
+    def _resolved_tools(self) -> list[ToolDefinition]:
+        """Render live action choices without mutating the stored definitions."""
+        tools = self.get_all()
+        for index, spec in enumerate(tools):
+            if spec.name == "application_action" and "action" in spec.parameters:
+                params = dict(spec.parameters)
+                params["action"] = {**params["action"], "enum": sorted(action_ids())}
+                tools[index] = replace(
+                    spec, description=f"{spec.description}\n{action_catalog()}", parameters=params,
+                )
+        return tools
+
     @property
     def models(self) -> dict[str, type]:
         """Get the compiled Pydantic models for all tools."""
         if self._models is None:
-            # Special case for application_action: inject dynamic enums from the manifest
-            tools_for_models = []
-            for spec in self._tools.values():
-                if spec.name == "application_action" and "action" in spec.parameters:
-                    # Inject current enums
-                    new_params = dict(spec.parameters)
-                    new_params["action"] = {**new_params["action"], "enum": sorted(action_ids())}
-                    # Replace description with dynamic catalog
-                    new_desc = f"{spec.description}\n{action_catalog()}"
-                    tools_for_models.append(replace(
-                        spec,
-                        description=new_desc,
-                        parameters=new_params,
-                    ))
-                else:
-                    tools_for_models.append(spec)
-                    
-            self._models = build_tool_models(tools_for_models)
+            self._models = build_tool_models(self._resolved_tools())
         return self._models
 
     @property
@@ -76,15 +66,4 @@ class ToolRegistry:
         
     def get_openai_tools(self) -> list[dict[str, Any]]:
         """Get the tools in OpenAI's API format."""
-        # Refresh for dynamic enums (like application_action)
-        result = []
-        for spec in self.get_all():
-            if spec.name == "application_action" and "action" in spec.parameters:
-                new_params = dict(spec.parameters)
-                new_params["action"] = {**new_params["action"], "enum": sorted(action_ids())}
-                new_desc = f"{spec.description}\n{action_catalog()}"
-                dynamic_spec = replace(spec, description=new_desc, parameters=new_params)
-                result.append(dynamic_spec.to_openai_format())
-            else:
-                result.append(spec.to_openai_format())
-        return result
+        return [spec.to_openai_format() for spec in self._resolved_tools()]

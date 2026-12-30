@@ -6,6 +6,7 @@
 
 #include "LicenseKeyLedger.h"
 #include "SecretVault.h"
+#include "QtDataUpgrade.h"
 #include "UserSettingsStore.h"
 
 /**
@@ -25,18 +26,19 @@
  *     for a secret still gets an encrypted value, and the plaintext copy is
  *     retired — the leak cannot be reintroduced by a call site.
  *
- *  3. **Legacy migration is complete.** A pre-vault configuration must end up
- *     with no plaintext secret left in the file, and a key inventory must
- *     survive a blob the application cannot decrypt.
+ *  3. Unrecognised values never become credentials. A license inventory
+ *     preserves blobs that the current account cannot open.
  */
 class TestSecretProtection : public QObject {
     Q_OBJECT
 
 private slots:
+    void offlineUpgradeProtectsAllAccountsAndLicenseReferences();
+    void offlineUpgradeRejectsConflictsWithoutWriting();
     void vaultFailsClosedWhenProtectionIsUnavailable();
     void vaultClassifiesEveryStoredForm();
     void secretKeyNeverReachesThePlaintextNamespace();
-    void legacyPlaintextSecretsAreMigratedOnLoad();
+    void settingsRequireOfflineMigration();
     void licenseInventorySurvivesAnUnreadableBlob();
     void anUnreadableSecretIsNotReplacedByAPlaintextFallback();
     void anEmptySecretRemovesTheStoredValue();
@@ -82,7 +84,6 @@ void TestSecretProtection::vaultFailsClosedWhenProtectionIsUnavailable()
     const QString sealed = SecretVault::encrypt(QStringLiteral("s3cret"));
     QVERIFY(!sealed.isEmpty());
     QCOMPARE(SecretVault::protectionOf(sealed), SecretVault::Protection::Protected);
-    QVERIFY(!SecretVault::isUnprotected(sealed));
 }
 
 void TestSecretProtection::vaultClassifiesEveryStoredForm()
@@ -93,16 +94,11 @@ void TestSecretProtection::vaultClassifiesEveryStoredForm()
     QCOMPARE(SecretVault::protectionOf(QStringLiteral("plain:value")),
              SecretVault::Protection::PlaintextMarked);
     QCOMPARE(SecretVault::protectionOf(QStringLiteral("legacy-value")),
-             SecretVault::Protection::LegacyPlaintext);
-
-    QVERIFY(SecretVault::isUnprotected(QStringLiteral("plain:value")));
-    QVERIFY(SecretVault::isUnprotected(QStringLiteral("legacy-value")));
-    QVERIFY(!SecretVault::isUnprotected(QStringLiteral("enc1:AAAA")));
-
-    // A "plain:" marker is stripped on the way out; a legacy value passes
-    // through unchanged so old configurations keep working.
-    QCOMPARE(SecretVault::decrypt(QStringLiteral("plain:value")), QStringLiteral("value"));
-    QCOMPARE(SecretVault::decrypt(QStringLiteral("legacy-value")), QStringLiteral("legacy-value"));
+             SecretVault::Protection::Invalid);
+    QVERIFY(SecretVault::decrypt(QStringLiteral("legacy-value")).isEmpty());
+#ifdef Q_OS_WIN
+    QVERIFY(SecretVault::decrypt(QStringLiteral("plain:value")).isEmpty());
+#endif
     QVERIFY(SecretVault::decrypt(QString()).isEmpty());
 }
 
@@ -143,7 +139,7 @@ void TestSecretProtection::secretKeyNeverReachesThePlaintextNamespace()
     QVERIFY(readRawIni(iniPath).contains(QStringLiteral("dark")));
 }
 
-void TestSecretProtection::legacyPlaintextSecretsAreMigratedOnLoad()
+void TestSecretProtection::settingsRequireOfflineMigration()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -165,25 +161,12 @@ void TestSecretProtection::legacyPlaintextSecretsAreMigratedOnLoad()
     QSettings settings(iniPath, QSettings::IniFormat);
     UserSettingsStore store;
     store.attachSettings(&settings);
-    const int migrated = store.migrateLegacySecrets();
-    settings.sync();
-
-    QCOMPARE(migrated, 2);
-    const QString raw = readRawIni(iniPath);
-    QVERIFY2(!raw.contains(QStringLiteral("sk-legacy-leak")),
-             qPrintable(QStringLiteral("the legacy API key was not sealed:\n%1").arg(raw)));
-    QVERIFY2(!raw.contains(QStringLiteral("legacy-smtp-secret")),
-             qPrintable(QStringLiteral("the legacy SMTP password was not sealed:\n%1").arg(raw)));
-
-    // The values survive the migration, and the plain preference is untouched.
-    QCOMPARE(store.getUserSecret(QStringLiteral("alice"), QStringLiteral("ai_api_key")),
-             QStringLiteral("sk-legacy-leak"));
-    QCOMPARE(store.smtpSenderPassword(), QStringLiteral("legacy-smtp-secret"));
-    QCOMPARE(store.getUserPref(QStringLiteral("alice"), QStringLiteral("theme")),
-             QStringLiteral("dark"));
-
-    // A second run has nothing left to migrate (the migration is idempotent).
-    QCOMPARE(store.migrateLegacySecrets(), 0);
+    const QString before = readRawIni(iniPath);
+    QVERIFY(store.getUserSecret("alice", "ai_api_key").isEmpty());
+    QVERIFY(store.getUserPref("alice", "ai_api_key").isEmpty());
+    QVERIFY(store.smtpSenderPassword().isEmpty());
+    QCOMPARE(store.getUserPref("alice", "theme"), QStringLiteral("dark"));
+    QCOMPARE(readRawIni(iniPath), before);
 }
 
 void TestSecretProtection::licenseInventorySurvivesAnUnreadableBlob()
@@ -346,41 +329,109 @@ void TestSecretProtection::aFailedProtectionKeepsTheStoredValue()
     store.setSmtpCredentials(QStringLiteral("bot@example.com"), QStringLiteral("smtp-new"));
     QCOMPARE(store.smtpSenderPassword(), QStringLiteral("smtp-original"));
 
-    // …and for the migration of a legacy plaintext secret: it stays readable
-    // instead of being silently dropped.
     SecretVault::setProtectionFailureForTesting(false);
-    {
-        QSettings legacy(dir.path() + QStringLiteral("/legacy.ini"), QSettings::IniFormat);
-        legacy.setValue(QStringLiteral("User_alice/pref_ai_api_key"),
-                        QStringLiteral("sk-legacy"));
-        legacy.setValue(QStringLiteral("SMTP/sender_password"),
-                        QStringLiteral("legacy-smtp"));
-        legacy.sync();
-    }
-    QSettings legacySettings(dir.path() + QStringLiteral("/legacy.ini"), QSettings::IniFormat);
-    UserSettingsStore legacyStore;
-    legacyStore.attachSettings(&legacySettings);
-    SecretVault::setProtectionFailureForTesting(true);
-    QCOMPARE(legacyStore.migrateLegacySecrets(), 0);
-    QCOMPARE(legacyStore.getUserSecret(QStringLiteral("alice"), QStringLiteral("ai_api_key")),
-             QStringLiteral("sk-legacy"));
-    QCOMPARE(legacyStore.smtpSenderPassword(), QStringLiteral("legacy-smtp"));
-    SecretVault::setProtectionFailureForTesting(false);
-
-    // An empty legacy entry is simply retired — there is nothing to protect.
-    {
-        QSettings empty(dir.path() + QStringLiteral("/empty.ini"), QSettings::IniFormat);
-        empty.setValue(QStringLiteral("User_alice/pref_ai_api_key"), QString());
-        empty.sync();
-    }
-    QSettings emptySettings(dir.path() + QStringLiteral("/empty.ini"), QSettings::IniFormat);
-    UserSettingsStore emptyStore;
-    emptyStore.attachSettings(&emptySettings);
-    QCOMPARE(emptyStore.migrateLegacySecrets(), 0);
-    QVERIFY(!emptySettings.contains(QStringLiteral("User_alice/pref_ai_api_key")));
-
     // The test seam is off again.
     QVERIFY(!SecretVault::protectionFailsForTesting());
+}
+
+void TestSecretProtection::offlineUpgradeProtectsAllAccountsAndLicenseReferences()
+{
+#ifdef Q_OS_WIN
+    using namespace QtDataUpgrade;
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    QVERIFY(QDir().mkpath(temp.filePath("Config")));
+    const auto path = temp.filePath("Config/Config_User.ini");
+    QVERIFY(QDir().mkpath(temp.filePath("Upload/Avatars/alice")));
+    QFile avatar(temp.filePath("Upload/Avatars/alice/icon.png"));
+    QVERIFY(avatar.open(QIODevice::WriteOnly));
+    QCOMPARE(avatar.write("profile image"), 13);
+    avatar.close();
+    QFile config(temp.filePath("Config/Config.ini"));
+    QVERIFY(config.open(QIODevice::WriteOnly));
+    config.close();
+    {
+        QSettings data(path, QSettings::IniFormat);
+        data.setValue("User_alice/pref_ai_api_key", "old-alice");
+        data.setValue("User_bob/pref_mail_password", "old-bob");
+        data.setValue("User_bob/pref_theme", "dark");
+        data.setValue("User_bob/pref_ai_api_key", "");
+        data.setValue("SMTP/sender_password", "old-smtp");
+        data.setValue("LicenseKeys/keys", QStringList{"OLD-LICENSE"});
+        data.setValue("LicenseKeys/OLD-LICENSE_used", true);
+        data.setValue("LicenseKeys/OLD-LICENSE_user", "bob");
+        data.setValue("User_bob/license_key", "OLD-LICENSE");
+        data.sync();
+    }
+    const auto before = readRawIni(path);
+    auto check = run(temp.path(), Mode::Check);
+    QVERIFY2(check.error.isEmpty(), qPrintable(check.error));
+    QCOMPARE(check.secrets, 4);
+    QCOMPARE(check.licenses, 1);
+    QCOMPARE(readRawIni(path), before);
+    SecretVault::setProtectionFailureForTesting(true);
+    const auto failed = run(temp.path(), Mode::Apply);
+    SecretVault::setProtectionFailureForTesting(false);
+    QVERIFY(!failed.error.isEmpty());
+    QCOMPARE(readRawIni(path), before);
+    const auto result = run(temp.path(), Mode::Apply);
+    QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+    QCOMPARE(result.checked, 2);
+    QCOMPARE(result.attachments, 0);
+    QCOMPARE(result.changed, 1);
+    QVERIFY(avatar.open(QIODevice::ReadOnly));
+    QCOMPARE(avatar.readAll(), QByteArray("profile image"));
+    avatar.close();
+    const auto after = readRawIni(path);
+    QVERIFY(!after.contains("old-"));
+    QVERIFY(!after.contains("OLD-LICENSE"));
+    {
+        QSettings settings(path, QSettings::IniFormat);
+        settings.sync();
+        UserSettingsStore store;
+        store.attachSettings(&settings);
+        QCOMPARE(store.smtpSenderPassword(), QStringLiteral("old-smtp"));
+        QCOMPARE(store.getUserSecret("alice", "ai_api_key"), QStringLiteral("old-alice"));
+        QCOMPARE(store.getUserSecret("bob", "mail_password"), QStringLiteral("old-bob"));
+        QCOMPARE(store.getUserPref("bob", "theme"), QStringLiteral("dark"));
+        QVERIFY(!settings.contains("User_bob/pref_ai_api_key"));
+        LicenseKeyLedger ledger;
+        ledger.attachSettings(&settings);
+        ledger.load();
+        QVERIFY(ledger.isUsed("OLD-LICENSE"));
+        QCOMPARE(ledger.owner("OLD-LICENSE"), QStringLiteral("bob"));
+    }
+    const auto again = run(temp.path(), Mode::Apply);
+    QVERIFY2(again.error.isEmpty(), qPrintable(again.error));
+    QCOMPARE(again.changed, 0);
+    QCOMPARE(readRawIni(path), after);
+    QVERIFY(run(temp.path(), Mode::Rollback).restored);
+    QCOMPARE(readRawIni(path), before);
+#endif
+}
+
+void TestSecretProtection::offlineUpgradeRejectsConflictsWithoutWriting()
+{
+#ifdef Q_OS_WIN
+    using namespace QtDataUpgrade;
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    QVERIFY(QDir().mkpath(temp.filePath("Config")));
+    const auto path = temp.filePath("Config/Config.ini");
+    QSettings data(path, QSettings::IniFormat);
+    data.setValue("User_alice/pref_ai_api_key", "old");
+    data.setValue("User_alice/secret_ai_api_key", SecretVault::encrypt("different"));
+    data.sync();
+    auto before = readRawIni(path);
+    QCOMPARE(run(temp.path(), Mode::Apply).error, QStringLiteral("conflicting_secret"));
+    QCOMPARE(readRawIni(path), before);
+    data.remove("User_alice/secret_ai_api_key");
+    data.setValue("User_alice/password_hash", QString(64, QChar('0')));
+    data.sync();
+    before = readRawIni(path);
+    QCOMPARE(run(temp.path(), Mode::Apply).error, QStringLiteral("password_reset_required"));
+    QCOMPARE(readRawIni(path), before);
+#endif
 }
 
 QTEST_GUILESS_MAIN(TestSecretProtection)

@@ -37,7 +37,7 @@ class ApprovalServiceTests(unittest.TestCase):
 
     def test_approve_missing_action_raises_not_found(self) -> None:
         """Approving a non-existent action raises NotFoundError."""
-        from ai_assistant.llm.contracts import LLMBackend
+        from ai_assistant.ports import LLMBackend
         mock_llm = MagicMock(spec=LLMBackend)
         mock_llm.llm = MagicMock()  # LLM is loaded
 
@@ -50,14 +50,14 @@ class ApprovalServiceTests(unittest.TestCase):
 
     def test_approve_without_llm_raises_model_not_loaded(self) -> None:
         """Approving without LLM loaded raises ModelNotLoadedError."""
-        from ai_assistant.llm.contracts import LLMBackend
+        from ai_assistant.ports import LLMBackend
         mock_llm = MagicMock(spec=LLMBackend)
         mock_llm.llm = None  # LLM not loaded
 
         self.store["action-1"] = {
             "tool": "read_file",
             "params": {"path": "test.txt"},
-            "session_id": "session-1",
+            "owner": "desktop", "session_id": "session-1",
             "task": "test",
             "messages": [],
             "steps": [],
@@ -77,7 +77,7 @@ class ApprovalServiceTests(unittest.TestCase):
 
     def test_approve_session_mismatch_raises_authorization_error(self) -> None:
         """Approving with wrong session_id raises AuthorizationError."""
-        from ai_assistant.llm.contracts import LLMBackend
+        from ai_assistant.ports import LLMBackend
         mock_llm = MagicMock(spec=LLMBackend)
         mock_llm.llm = MagicMock()  # LLM is loaded
 
@@ -91,7 +91,7 @@ class ApprovalServiceTests(unittest.TestCase):
             store[unique_id] = {
                 "tool": "read_file",
                 "params": {"path": "test.txt"},
-                "session_id": unique_session,
+                "owner": "desktop", "session_id": unique_session,
                 "task": "test",
                 "messages": [],
                 "steps": [],
@@ -115,7 +115,7 @@ class ApprovalServiceTests(unittest.TestCase):
 
     def test_approve_rejected_returns_rejected_status(self) -> None:
         """Rejecting an action returns rejected status with steps."""
-        from ai_assistant.llm.contracts import LLMBackend
+        from ai_assistant.ports import LLMBackend
         mock_llm = MagicMock(spec=LLMBackend)
         mock_llm.llm = MagicMock()
 
@@ -127,7 +127,7 @@ class ApprovalServiceTests(unittest.TestCase):
             store[unique_id] = {
                 "tool": "read_file",
                 "params": {"path": "test.txt"},
-                "session_id": unique_session,
+                "owner": "desktop", "session_id": unique_session,
                 "task": "test",
                 "messages": [],
                 "steps": [{"type": "tool_call", "tool": "read_file", "iteration": 0}],
@@ -152,7 +152,7 @@ class ApprovalServiceTests(unittest.TestCase):
 
     def test_approve_missing_session_id_raises_authorization_error(self) -> None:
         """An absent session id must fail closed, not bypass the binding."""
-        from ai_assistant.llm.contracts import LLMBackend
+        from ai_assistant.ports import LLMBackend
         mock_llm = MagicMock(spec=LLMBackend)
         mock_llm.llm = MagicMock()
 
@@ -164,7 +164,7 @@ class ApprovalServiceTests(unittest.TestCase):
             store[unique_id] = {
                 "tool": "read_file",
                 "params": {"path": "test.txt"},
-                "session_id": unique_session,
+                "owner": "desktop", "session_id": unique_session,
                 "task": "test",
                 "messages": [],
                 "steps": [],
@@ -188,14 +188,14 @@ class ApprovalServiceTests(unittest.TestCase):
         import itertools
         from unittest.mock import patch
 
-        from ai_assistant.llm.contracts import LLMBackend
+        from ai_assistant.ports import LLMBackend
 
         mock_llm = MagicMock(spec=LLMBackend)
         mock_llm.llm = MagicMock()
         action = {
             "tool": "read_file",
             "params": {"path": "a.txt"},
-            "session_id": "sess-dur",
+            "owner": "desktop", "session_id": "sess-dur",
             "task": "read",
             "messages": [{"role": "system", "content": "sys"}],
             "steps": [],

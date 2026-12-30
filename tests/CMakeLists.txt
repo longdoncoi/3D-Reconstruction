@@ -226,9 +226,12 @@ add_test(NAME TestLanguageManager COMMAND TestLanguageManager)
 qt_add_executable(TestMailMimeParser
     TestMailMimeParser.cpp
     ../src/services/mail/MailMimeParser.cpp
+    ../src/utils/HtmlUtilities.cpp
 )
+target_compile_definitions(TestMailMimeParser PRIVATE APP_LIBRARY)
 target_include_directories(TestMailMimeParser PRIVATE
     ../src/include
+    ../src/utils
     ../src/services/mail
 )
 target_link_libraries(TestMailMimeParser PRIVATE Qt6::Test Qt6::Core)
@@ -469,7 +472,7 @@ target_include_directories(TestChatSessionManager PRIVATE
     ../src/services/ai
     ../src/core
 )
-target_link_libraries(TestChatSessionManager PRIVATE Qt6::Test Qt6::Core AppCore)
+target_link_libraries(TestChatSessionManager PRIVATE Qt6::Test Qt6::Core AppCore QtUpgradeSupport)
 add_test(NAME TestChatSessionManager COMMAND TestChatSessionManager)
 
 # Test AtRestCipher — the AES-256-GCM envelope shared with the Python service:
@@ -729,7 +732,7 @@ add_test(NAME TestGuardBranches COMMAND TestGuardBranches)
 # namespace, the legacy plaintext secrets are sealed on load and the licence
 # inventory survives a blob the application cannot decrypt.
 qt_add_executable(TestSecretProtection TestSecretProtection.cpp)
-target_link_libraries(TestSecretProtection PRIVATE Qt6::Test Qt6::Core AppCore)
+target_link_libraries(TestSecretProtection PRIVATE Qt6::Test Qt6::Core AppCore QtUpgradeSupport)
 # The concrete kernel is PRIVATE on AppCore (src/include is the public
 # surface) — a test of the kernel has to ask for src/core explicitly.
 target_include_directories(TestSecretProtection PRIVATE ../src/core)

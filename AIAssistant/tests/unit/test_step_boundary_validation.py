@@ -184,10 +184,9 @@ class InboundModelPinTests(unittest.TestCase):
             ResumeTaskParams,
             SendMessageConfiguration,
             SendMessageParams,
-            SendTaskParams,
         )
 
-        for model in (A2AMessagePart, A2AMessage, SendTaskParams, SendMessageConfiguration,
+        for model in (A2AMessagePart, A2AMessage, SendMessageConfiguration,
                       SendMessageParams, ResumeTaskParams):
             with self.subTest(model=model.__name__):
                 self.assertNotIn("steps", model.model_fields)

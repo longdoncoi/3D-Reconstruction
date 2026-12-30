@@ -1,6 +1,6 @@
 """LLM orchestration and prompt formatting."""
 
-from .contracts import LLMBackend, PromptBuilder
+from .contracts import PromptBuilder
 from .hardware import release_ml_memory
 from .llama_cpp_backend import LlamaCppBackend
 from .model_loader import download_if_missing, load_backend
@@ -18,7 +18,6 @@ __all__ = [
     "PROJECT_CHARACTER_NAMES",
     "ROLE_QUERY_PATTERN",
     "DefaultPromptBuilder",
-    "LLMBackend",
     "LlamaCppBackend",
     "PromptBuilder",
     "download_if_missing",

@@ -143,7 +143,7 @@ void LicenseActivationDialog::onActivate() {
     if (success) {
         transMsg = UserAuthPlugin::translate("license.success_msg");
     } else {
-        const QString key = IUserManager::authErrorKey(code);
+        const QString key = authErrorKey(code);
         transMsg = key.isEmpty() ? msg : UserAuthPlugin::translate(key);
     }
 

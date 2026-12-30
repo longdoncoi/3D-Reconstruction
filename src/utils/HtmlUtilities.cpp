@@ -1,5 +1,13 @@
 #include "HtmlUtilities.h"
 
+bool HtmlUtilities::looksLikeMailHtml(const QString &body)
+{
+    static const QRegularExpression htmlTagRe(
+        "<\\s*/?\\s*(html|body|div|p|br|pre|span|table|tr|td|th|blockquote|b|strong|i|em|a)\\b",
+        QRegularExpression::CaseInsensitiveOption);
+    return htmlTagRe.match(body).hasMatch();
+}
+
 QString HtmlUtilities::mdToHtml(QString txt) {
     // Escape HTML first? No, the original content might contain HTML.
     // We will only escape inside code blocks to be safe.

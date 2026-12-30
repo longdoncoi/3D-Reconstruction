@@ -107,7 +107,7 @@ def _match_desktop(text: str, prefix: str = "") -> _DesktopMatch | None:
             label = _intent_labels(intents).get(name)
             return calls, _intent_words(label) if label else (), _display_label(label) if label else text
     language = re.fullmatch(
-        r"(?:doi|chuyen) ngon ngu (?:giao dien (?:ung dung )?)?(?:sang )?tieng (anh|viet)"
+        r"(?:doi|chuyen) (?:ngon ngu (?:giao dien (?:ung dung )?)?(?:sang )?|sang )tieng (anh|viet)"
         r"|(?:switch|change) (?:the )?(?:desktop )?(?:ui )?language to (english|vietnamese)", name,
     )
     if language:

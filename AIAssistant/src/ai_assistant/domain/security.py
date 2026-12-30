@@ -68,7 +68,7 @@ def scopes_for_capability(
 #: The scopes that let a principal change the world rather than only read it.
 #: A principal that holds one of them may drive a tool that touches
 #: restricted data; a read-only principal may not.
-_ELEVATED_SCOPES = frozenset({"project.write", "project.execute", "desktop.action"})
+_ELEVATED_SCOPES = frozenset({"project.write", "project.execute", DESKTOP_ACTION_SCOPE})
 
 
 def clearance_for_scopes(scopes: frozenset[str]) -> DataClassification:

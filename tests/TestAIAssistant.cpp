@@ -165,7 +165,7 @@ public:
 namespace {
 constexpr int kTestPort = 18099;
 
-/// Minimal manifest used by the agent-action tests: one alias-capable action,
+/// Minimal manifest used by the agent-action tests: one image action,
 /// one action with a required enum, and no sample fixtures.
 bool writeAgentManifest(const QTemporaryDir &dir)
 {
@@ -173,9 +173,9 @@ bool writeAgentManifest(const QTemporaryDir &dir)
     QFile file(dir.path() + "/Config/agent_action_manifest.json");
     if (!file.open(QIODevice::WriteOnly)) return false;
     file.write(R"({
-        "version": 3,
+        "version": 4,
         "actions": [
-            {"id": "viewer.load_2d", "aliases": ["viewer.load"],
+            {"id": "viewer.load_2d",
              "parameters": {"path": {"type": "string", "required": false}}},
             {"id": "viewer.load_3d", "parameters": {}},
             {"id": "language.change",
@@ -826,12 +826,12 @@ void TestAIAssistant::agentDispatcherDispatchesOnlyMatchingRequestId()
     response["request_id"] = QStringLiteral("req-1");
     response["steps"] = QJsonArray{
         uiActionStep(QStringLiteral("stale"), QStringLiteral("viewer.load_3d")),
-        uiActionStep(QStringLiteral("req-1"), QStringLiteral("viewer.load")),
-        uiActionStep(QStringLiteral("req-1"), QStringLiteral("viewer.load")),
+        uiActionStep(QStringLiteral("req-1"), QStringLiteral("viewer.load_2d")),
+        uiActionStep(QStringLiteral("req-1"), QStringLiteral("viewer.load_2d")),
     };
     dispatcher.dispatch(response, false, QString(), QStringLiteral("sess-1"), 4);
 
-    // One action, canonicalized through the manifest alias.
+    // One canonical action despite the duplicate request id.
     QCOMPARE(requested.count(), 1);
     QCOMPARE(requested.first().at(0).toString(), QStringLiteral("viewer.load_2d"));
     const QVariantMap params = requested.first().at(1).toMap();

@@ -9,21 +9,17 @@ import json
 import threading
 import time
 import unittest
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ai_assistant.adapters.a2a import build_a2a_router
+from ai_assistant.adapters.a2a_router import build_a2a_router
 from ai_assistant.adapters.http.security import TransportPolicy
 from ai_assistant.application.tasks import TaskService
 from ai_assistant.domain.tasks import AgentTask, TaskStatus
-
-# ``build_a2a_router`` owns its own paths and the composition root mounts it at
-# the application root, so the 0.3 endpoints are ``/message:send`` and
-# ``/tasks/{id}`` while the pre-0.3 endpoints stay under ``/a2a/tasks``.
-LEGACY_EVENTS_PATH = "/a2a/tasks"
 
 
 class _MockTaskStore:
@@ -105,9 +101,6 @@ class A2AStreamingE2ETests(unittest.TestCase):
             policy=TransportPolicy(a2a_token="test-token"),
         )
         self.app = FastAPI()
-        # Mounted the way the composition root mounts it: the router owns its
-        # paths (no prefix), otherwise every 0.3 endpoint moves and the legacy
-        # ``/a2a/tasks`` tree ends up double-prefixed.
         self.app.include_router(self.router)
         self.client = TestClient(
             self.app, client=("127.0.0.1", 50000),
@@ -266,7 +259,7 @@ class A2AStreamingE2ETests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertIn("error", data)
-        self.assertEqual(data["error"]["code"], -32602)
+        self.assertEqual(data["error"]["code"], -32601)
 
     def test_subscribe_to_nonexistent_task_returns_404(self) -> None:
         """Subscribing to a non-existent task returns 404."""
@@ -283,15 +276,7 @@ class A2AStreamingE2ETests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
 
 
-    def test_task_events_stream_resumes_from_the_cursor(self) -> None:
-        """GET /a2a/tasks/{id}/events streams the log and never re-reads it.
-
-        The store now exposes an ``events(task_id, *, since)`` cursor (SQLite
-        ``rowid``); a stream that re-read and re-sliced the whole log on every
-        poll would show up here as a second read starting back at cursor 0.
-        """
-        # A slow executor keeps the task non-terminal, so the stream has to poll
-        # more than once and each poll must resume after the last delivered event.
+    def test_status_subscription_never_reads_or_leaks_the_event_log(self) -> None:
         self.service._executor = MagicMock(
             side_effect=lambda task: (time.sleep(0.4), {"status": "completed", "content": "Done", "steps": []})[1]
         )
@@ -303,18 +288,92 @@ class A2AStreamingE2ETests(unittest.TestCase):
         task_id = submit_resp.json()["task"]["id"]
         self.store.append_event(task_id, "message", {"text": "step-1"})
 
-        with self.client.stream("GET", f"{LEGACY_EVENTS_PATH}/{task_id}/events") as stream:
+        with self.client.stream("POST", f"/tasks/{task_id}:subscribe") as stream:
+            self.assertEqual(stream.status_code, 200)
             body = "".join(stream.iter_text())
 
-        self.assertIn("event: message", body)
-        self.assertIn('"text": "step-1"', body)
-        self.assertIn("event: done", body)
+        self.assertIn('"task"', body)
+        self.assertIn('"completed"', body)
+        self.assertNotIn("step-1", body)
+        self.assertEqual(self.store.event_reads, [])
 
-        reads = [cursor for owner, cursor in self.store.event_reads if owner == task_id]
-        self.assertTrue(reads)
-        self.assertEqual(reads[0], 0)
-        self.assertEqual(reads, sorted(reads), "the cursor must never move backwards")
-        self.assertGreater(max(reads), 0, "a later poll must resume, not re-read from the start")
+
+class A2ARestartTests(unittest.TestCase):
+    def test_a_parked_task_survives_cutover_and_only_its_owner_can_resume(self):
+        from tempfile import TemporaryDirectory
+
+        from ai_assistant.adapters.persistence.sqlite_store import SqliteTaskStore
+        from ai_assistant.adapters.persistence.storage_crypto import AesGcmFieldCipher
+        from scripts.upgrade_state import upgrade_database
+
+        with TemporaryDirectory() as temp:
+            original = Path(temp) / "tasks.sqlite"
+            target = Path(temp) / "Cache" / "tasks.sqlite"
+            target.parent.mkdir()
+            cipher = AesGcmFieldCipher(b"k" * 32)
+            headers = {"A2A-Version": "0.3", "Authorization": "Bearer alpha-token"}
+            intruder = {**headers, "Authorization": "Bearer beta-token"}
+            policy = TransportPolicy(a2a_tenants={"alpha-token": "alpha", "beta-token": "beta"})
+
+            def peer(db_path, execute):
+                store = SqliteTaskStore(db_path, cipher=cipher)
+                service = TaskService(store, execute, frozenset({"supervisor"}))
+                app = FastAPI()
+                app.include_router(build_a2a_router(service, "assistant", "3.0", policy=policy))
+                return service, TestClient(app, client=("127.0.0.1", 50000), headers=headers)
+
+            def wait(client, path, state):
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    task = client.get(path).json()["task"]
+                    if task["status"]["state"] == state:
+                        return task
+                    time.sleep(0.02)
+                self.fail(f"Task did not reach {state}")
+
+            def park(_task):
+                return {"status": "input_required", "continuation": {"step": 3}}
+
+            service, first = peer(original, park)
+            try:
+                with first:
+                    sent = first.post("/message:send", json={
+                        "capability": "supervisor",
+                        "message": {"role": "ROLE_USER", "contextId": "thread-19",
+                                    "parts": [{"kind": "text", "text": "continue"}]},
+                    })
+                    self.assertEqual(sent.status_code, 200, sent.text)
+                    path = "/tasks/" + sent.json()["task"]["id"]
+                    waiting = wait(first, path, "input-required")
+                    self.assertEqual(waiting["contextId"], "thread-19")
+                    self.assertNotIn("continuation", json.dumps(waiting))
+            finally:
+                self.assertTrue(service.close())
+
+            self.assertTrue(upgrade_database(original, target, "apply"))
+            self.assertFalse(upgrade_database(original, target, "apply"))
+            seen = []
+
+            def finish(task):
+                seen.append((task.owner, task.metadata["agent_run.continuation"], task.metadata["agent_run.resume"]))
+                return {"status": "completed", "content": "confirmed"}
+
+            resumed, second = peer(target, finish)
+            try:
+                with second:
+                    self.assertEqual(second.get(path, headers=intruder).status_code, 404)
+                    body = {"input": {"answer": "yes"}}
+                    self.assertEqual(second.post(path + ":resume", headers=intruder, json=body).status_code, 409)
+                    self.assertEqual(second.post(path + ":resume", json=body).status_code, 200)
+                    done = wait(second, path, "completed")
+                    self.assertEqual(done["contextId"], "thread-19")
+                    self.assertEqual(done["artifacts"][0]["parts"][0]["data"]["content"], "confirmed")
+                    self.assertEqual(second.post(path + ":resume", json=body).status_code, 409)
+                    self.assertEqual(seen, [("alpha", {"step": 3}, body["input"])])
+            finally:
+                self.assertTrue(resumed.close())
+            with self.assertRaisesRegex(ValueError, "destination changed"):
+                upgrade_database(original, target, "rollback")
 
 
 if __name__ == "__main__":

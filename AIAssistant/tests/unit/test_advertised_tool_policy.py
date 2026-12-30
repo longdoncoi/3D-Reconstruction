@@ -28,7 +28,6 @@ from ai_assistant.orchestration.supervisor import (
     Specialist,
     authorise,
 )
-from ai_assistant.tools.aliases import canonical_tool_name
 
 
 def _advertised_tools() -> set[str]:
@@ -39,26 +38,13 @@ def _advertised_tools() -> set[str]:
     return {str(entry["name"]) for entry in entries if "name" in entry}
 
 
-def _canonical(name: str) -> str:
-    """The name the supervisor actually sees.
-
-    A few advertised names are *aliases* — they are rewritten to their
-    canonical tool before the call reaches the policy table
-    (``tools.aliases``), so it is the canonical name that needs a row.
-    """
-    return canonical_tool_name(name)
-
-
 class AdvertisedToolPolicyTests(unittest.TestCase):
     def test_the_catalog_is_readable(self) -> None:
         self.assertGreater(len(_advertised_tools()), 10)
 
     def test_every_advertised_tool_has_a_policy_or_a_declaration(self) -> None:
         permitted = {tool for tools in ALLOWED_TOOLS.values() for tool in tools}
-        undeclared = {
-            _canonical(name)
-            for name in _advertised_tools()
-        } - permitted - REGISTERED_NOT_ENABLED_TOOLS
+        undeclared = _advertised_tools() - permitted - REGISTERED_NOT_ENABLED_TOOLS
         self.assertEqual(
             undeclared, set(),
             "an advertised tool has no policy row and no entry in "

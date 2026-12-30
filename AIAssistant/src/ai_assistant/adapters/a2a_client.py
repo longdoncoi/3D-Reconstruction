@@ -11,32 +11,19 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.error import URLError
 from urllib.parse import urljoin, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request, build_opener
 
 from ..domain.governance import has_sensitive_content, scrub_credentials
 from ..domain.security import DataClassification
 from ..observability.tracing import current_traceparent
+from .http_policy import NoRedirect
 
 #: Cards and task envelopes are small JSON documents; a response bigger than
 #: this is an attack or a broken peer, and reading it whole is a memory DoS.
 _MAX_RESPONSE_BYTES = 1_048_576  # 1 MiB
 
 
-class _RefuseRedirects(HTTPRedirectHandler):
-    """Never follow a redirect on the A2A transport.
-
-    A trusted endpoint that answers 30x points at a destination the allowlist
-    never approved: following it would turn one compromised peer into SSRF
-    against anything on the host's network. The refusal surfaces as an
-    ``HTTPError`` (a ``URLError``), which both call sites already degrade on.
-    """
-
-    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
-        # The parameters are the handler contract; none of them are read here.
-        return None
-
-
-_OPENER = build_opener(_RefuseRedirects())
+_OPENER = build_opener(NoRedirect())
 #: The single transport seam. Production always goes through the no-redirect
 #: opener above; tests substitute this name.
 urlopen = _OPENER.open
@@ -147,15 +134,19 @@ class TrustedA2AClient:
             return {"routing": "rejected_no_eligible_agent", "error": f"Remote agent lacks {capability}"}
         payload = {
             "capability": capability,
-            "context_id": context_id,
             "metadata": metadata or {},
             "classification": classification.value,
             # The message is the user's own prompt: free text that no key
             # name describes, so a credential typed into it is masked rather
             # than refused — the peer never needed it.
-            "message": {"role": "user", "parts": [{"kind": "text", "text": scrub_credentials(message)}]},
+            "message": {
+                "role": "user",
+                "contextId": context_id,
+                "parts": [{"kind": "text", "text": scrub_credentials(message)}],
+            },
         }
         headers = self._headers(content_type=True)
+        headers["A2A-Version"] = "0.3"
         # Propagate the active trace so a remote agent's spans can join this
         # trace (outbound half of W3C propagation; inbound ASGI extraction on our
         # routes is handled via attach_inbound_traceparent).
@@ -163,7 +154,7 @@ class TrustedA2AClient:
         if traceparent:
             headers["traceparent"] = traceparent
         request = Request(
-            urljoin(endpoint + "/", "a2a/tasks/send"), data=json.dumps(payload).encode("utf-8"),
+            urljoin(endpoint + "/", "./message:send"), data=json.dumps(payload).encode("utf-8"),
             headers=headers, method="POST",
         )
         try:

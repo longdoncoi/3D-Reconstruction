@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import threading
 import time
 from collections.abc import Callable
@@ -18,8 +17,9 @@ from datetime import datetime
 from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request, build_opener
 
+from ai_assistant.adapters.http_policy import NoRedirect, NotificationHttpClient
 from ai_assistant.domain.notifications import (
     AgentAlert,
     AgentNotification,
@@ -51,15 +51,6 @@ _TERMINAL_STATUSES = frozenset({
 })
 
 
-class _NoRedirect(HTTPRedirectHandler):
-    """Never forward the bot token to a redirect target."""
-
-    def redirect_request(
-        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str,
-    ) -> None:
-        return None
-
-
 def _redact(text: str, secret: str) -> str:
     return text.replace(secret, "***")
 
@@ -75,7 +66,7 @@ class _TrackedMessage:
     recorded_at: float
 
 
-class TelegramClient:
+class TelegramClient(NotificationHttpClient):
     """Notification-port implementation backed by Telegram's Bot API.
 
     One run keeps one notification message: the first lifecycle update sends it
@@ -94,14 +85,9 @@ class TelegramClient:
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._settings = settings
-        self._open = open_request or build_opener(_NoRedirect()).open
-        self._clock = clock
-        self._wall_clock = wall_clock
-        self._sleep = sleep
-        self._lock = threading.Lock()
+        super().__init__(open_request, clock, wall_clock, sleep)
         self._tracked: dict[str, _TrackedMessage] = {}
         self._delivered_telegram_summary: str | None = None
-        self._rate_limited_until = 0.0
 
     def notify(self, notification: AgentNotification) -> bool:
         """Deliver or edit one lifecycle notification for its run."""
@@ -279,28 +265,6 @@ class TelegramClient:
         }, allow_not_modified=True,
             wait_for_rate_limit=wait_for_rate_limit) is not None
 
-    def _rate_limit_delay(self) -> float:
-        with self._lock:
-            remaining = self._rate_limited_until - self._clock()
-        return max(0.0, remaining)
-
-    def _defer_for_rate_limit(self, seconds: float) -> None:
-        until = self._clock() + seconds
-        with self._lock:
-            self._rate_limited_until = max(self._rate_limited_until, until)
-
-    @staticmethod
-    def _positive_seconds(value: object) -> float | None:
-        if isinstance(value, bool):
-            return None
-        try:
-            seconds = float(value)  # type: ignore[arg-type]
-        except (TypeError, ValueError):
-            return None
-        if not math.isfinite(seconds) or seconds <= 0.0:
-            return None
-        return seconds
-
     @classmethod
     def _retry_after_seconds(cls, error: HTTPError) -> float | None:
         """Read Telegram's retry delay; ``None`` for a non-429 HTTP error."""
@@ -443,7 +407,7 @@ class TelegramUpdatePoller:
         open_request: Callable[..., Any] | None = None,
     ) -> None:
         self._settings = settings
-        self._open = open_request or build_opener(_NoRedirect()).open
+        self._open = open_request or build_opener(NoRedirect()).open
         self._offset: int | None = None
         self._last_poll_timed_out = False
 

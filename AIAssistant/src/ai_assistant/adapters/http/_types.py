@@ -75,13 +75,6 @@ class ActionManifestLike(Protocol):
     def reload_manifest(self) -> None: ...
 
 
-class PluginSpecLike(Protocol):
-    @property
-    def name(self) -> str: ...
-    @property
-    def description(self) -> str: ...
-
-
 class PlatformSettingsLike(Protocol):
     @property
     def enable_mcp(self) -> bool: ...

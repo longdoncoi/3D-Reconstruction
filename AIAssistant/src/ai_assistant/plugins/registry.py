@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from ..domain.tools import BUILTIN_PLUGIN_ID, SideEffect, ToolSpec
+from ..domain.tools import BUILTIN_PLUGIN_ID, RETIRED_TOOL_NAMES, SideEffect, ToolSpec
 from ..ports import ToolExecutor
 
 
@@ -62,6 +62,9 @@ class PluginRegistry:
             if spec.side_effect in {SideEffect.WRITE, SideEffect.EXECUTE} and not spec.requires_approval:
                 msg = f"Mutating tool {spec.name} must require approval"
                 raise ValueError(msg)
+        if spec.name in RETIRED_TOOL_NAMES:
+            msg = f"Reserved tool name: {spec.name}"
+            raise ValueError(msg)
         if spec.name in self._tools:
             msg = f"Duplicate tool registration: {spec.name}"
             raise ValueError(msg)

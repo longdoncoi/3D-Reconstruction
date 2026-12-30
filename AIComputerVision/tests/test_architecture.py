@@ -24,7 +24,6 @@ from cvtrain.cli import build_parser
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1] / "cvtrain"
 README = Path(__file__).resolve().parents[1] / "README.md"
-ENTRY_POINT = Path(__file__).resolve().parents[1] / "TrainModel.py"
 
 MODULES: tuple[str, ...] = tuple(sorted(path.stem for path in PACKAGE_DIR.glob("*.py")))
 """Every module in ``cvtrain``; the tables below must name all of them."""
@@ -295,7 +294,7 @@ class DocumentationTests(unittest.TestCase):
     ``--require-hashes`` is pip's digest-verification switch — the gate
     toolchain is installed with it (ADR 0012) — and ``--files`` is the
     mutation sweep's subset switch. They appear in this README because the
-    README documents *how the gates are run*, not because ``TrainModel.py``
+    README documents *how the gates are run*, not because ``cvtrain.cli``
     accepts them. They are listed explicitly rather than widening the check:
     a new foreign flag has to be added here, which is a reviewable decision
     instead of a silent hole.
@@ -305,13 +304,12 @@ class DocumentationTests(unittest.TestCase):
         for name in MODULES:
             with self.subTest(module=name):
                 self.assertTrue(ast.get_docstring(_tree(PACKAGE_DIR / f"{name}.py")), f"{name}.py has no docstring")
-        self.assertTrue(ast.get_docstring(_tree(ENTRY_POINT)), "TrainModel.py has no docstring")
 
     def test_the_readme_layout_lists_exactly_the_package_modules(self) -> None:
         text = README.read_text(encoding="utf-8")
         layout = text.split("## Layout", 1)[1].split("```", 2)[1]
         documented = set(re.findall(r"\b[\w-]+\.py\b", layout))
-        actual = {f"{name}.py" for name in MODULES} | {ENTRY_POINT.name}
+        actual = {f"{name}.py" for name in MODULES}
         self.assertEqual(documented, actual, "README Layout section is out of date")
 
     def test_every_flag_the_readme_shows_is_accepted_by_the_cli(self) -> None:

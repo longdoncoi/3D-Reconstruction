@@ -87,12 +87,13 @@ private slots:
     void processAttachmentFailsForMissingSource();
     void processAttachmentSealsTheStoredFiles();
     void processAttachmentFailsWhenTheKeyIsUnavailable();
-    void readAttachmentReturnsLegacyPlaintextUnchanged();
+    void attachmentRequiresThePlatformEnvelope();
     void sealedAttachmentIsReportedAsSealed();
     void sealedAttachmentCanBeShownAsADataUrl();
     void deleteAttachmentRemovesFile();
 
     // ── HtmlUtilities ───────────────────────────────────────────────────────
+    void mailHtmlDetectionHonoursTagBoundaries();
     void markdownInlineCodeIsConverted();
     void markdownHeadingsAndEmphasisAreConverted();
     void markdownBulletListIsWrapped();
@@ -329,7 +330,7 @@ void TestUtilsLayer::sealedAttachmentIsReportedAsSealed()
     QVERIFY(!FileUtilities::isSealedAttachment(tmp.filePath(QStringLiteral("gone.txt"))));
 }
 
-void TestUtilsLayer::readAttachmentReturnsLegacyPlaintextUnchanged()
+void TestUtilsLayer::attachmentRequiresThePlatformEnvelope()
 {
     QTemporaryDir tmp;
     QVERIFY(tmp.isValid());
@@ -339,9 +340,12 @@ void TestUtilsLayer::readAttachmentReturnsLegacyPlaintextUnchanged()
     file.write("written before the envelope existed");
     file.close();
 
-    // An attachment written before the sealing still has to be readable.
-    QCOMPARE(FileUtilities::readAttachment(path, QString::fromLatin1(FileUtilities::AttachmentContext)),
-             QByteArray("written before the envelope existed"));
+    const auto bytes = FileUtilities::readAttachment(path, QString::fromLatin1(FileUtilities::AttachmentContext));
+#ifdef Q_OS_WIN
+    QVERIFY(bytes.isEmpty());
+#else
+    QCOMPARE(bytes, QByteArray("written before the envelope existed"));
+#endif
     // A missing file has no plaintext.
     QVERIFY(FileUtilities::readAttachment(tmp.filePath(QStringLiteral("gone.txt")),
                                           QString::fromLatin1(FileUtilities::AttachmentContext))
@@ -400,6 +404,14 @@ void TestUtilsLayer::deleteAttachmentRemovesFile()
     QVERIFY(!QFile::exists(path));
     // Deleting a file that is not there is not an error.
     QVERIFY(!FileUtilities::deleteAttachment(path));
+}
+
+void TestUtilsLayer::mailHtmlDetectionHonoursTagBoundaries()
+{
+    QVERIFY(HtmlUtilities::looksLikeMailHtml(QStringLiteral("hello <BR />")));
+    QVERIFY(HtmlUtilities::looksLikeMailHtml(QStringLiteral("</strong>")));
+    QVERIFY(!HtmlUtilities::looksLikeMailHtml(QStringLiteral("Alice <alice@example.org>")));
+    QVERIFY(!HtmlUtilities::looksLikeMailHtml(QStringLiteral("plain text <prelude>")));
 }
 
 void TestUtilsLayer::markdownInlineCodeIsConverted()

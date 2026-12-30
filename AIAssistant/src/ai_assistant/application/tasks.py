@@ -13,7 +13,7 @@ from ..domain.errors import TaskCapacityError
 from ..domain.governance import redact_value
 from ..domain.security import DataClassification
 from ..domain.tasks import AgentTask, TaskStatus, is_terminal
-from ..ports import AgentTaskExecutor, TaskStore, store_supports_cursor
+from ..ports import AgentTaskExecutor, TaskStore
 from .coordination import TaskCoordinator
 
 
@@ -194,25 +194,12 @@ class TaskService:
     def events(self, task_id: str, since: int = 0, *, owner: str = "default") -> tuple[dict[str, Any], ...]:
         """Return only the events after the store-native ``since`` cursor.
 
-        SQLite pages by ``rowid`` (cost is O(new events)); stores without a
-        cursor are read once and sliced by count, so the SSE poll loop stops
-        re-reading the whole log on every tick either way. Ownership is
-        checked before streaming so a subscriber that only holds a task id
-        cannot read another tenant's event log.
+        Check task ownership before accessing the event log.
         """
         task = self._store.get(task_id)
         if task is None or task.owner != owner:
             return ()
-        store_events = self._store.events
-        if store_supports_cursor(store_events):
-            events = tuple(store_events(task_id, since=since))
-        else:
-            # A store without the cursor parameter: read once, slice by count.
-            # The signature is asked instead of catching the ``TypeError`` the
-            # call would raise — that also caught a ``TypeError`` raised
-            # *inside* the store and called it a second time.
-            events = tuple(store_events(task_id))[since:]
-        return events
+        return tuple(self._store.events(task_id, since=since))
 
     def list(self, *, context_id: str | None = None, limit: int = 100,
              owner: str = "default") -> tuple[AgentTask, ...]:

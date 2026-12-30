@@ -39,7 +39,7 @@ From `AIComputerVision/` follow `.github/workflows/Build-cvtrain-ci.yml`.
 ```powershell
 python -m ruff check .
 python -m mypy
-python -m compileall -q cvtrain TrainModel.py tests scripts
+python -m compileall -q cvtrain tests scripts
 python -m coverage run -m unittest discover -s tests -v
 python -m coverage report
 python scripts/mutation_check.py

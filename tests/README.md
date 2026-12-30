@@ -166,7 +166,7 @@ attributed the hits to the call site). The helper is therefore marked
 `ATREST_NOINLINE`, so the measurement stays honest instead of silently
 reporting a gap.
 
-### Measured reference (2026-12-28, MSVC 2022 / VS 17.12, Release)
+### Measured reference (2026-12-30, MSVC 2022 / VS 17.12, Release)
 
 **composition root**
 
@@ -179,18 +179,18 @@ reporting a gap.
 
 | file | measured | floor |
 |------|----------|-------|
-| `src/core/atrestcipher.cpp` | 100.0 % (142/142) | 100 |
-| `src/core/cryptoutils.cpp` | 100.0 % (43/43) | 100 |
-| `src/core/licensekeyledger.cpp` | 100.0 % (91/91) | 100 |
+| `src/core/atrestcipher.cpp` | 100.0 % (146/146) | 100 |
+| `src/core/cryptoutils.cpp` | 100.0 % (37/37) | 100 |
+| `src/core/licensekeyledger.cpp` | 100.0 % (84/84) | 100 |
 | `src/core/otpstore.cpp` | 100.0 % (22/22) | 100 |
 | `src/core/signalbus.cpp` | 100.0 % (2/2) | 100 |
-| `src/core/useraccountstore.cpp` | 100.0 % (107/107) | 100 |
-| `src/core/usermanager.cpp` | 100.0 % (351/351) | 100 |
-| `src/core/usersettingsstore.cpp` | 100.0 % (106/106) | 100 |
+| `src/core/useraccountstore.cpp` | 100.0 % (113/113) | 100 |
+| `src/core/usermanager.cpp` | 100.0 % (343/343) | 100 |
+| `src/core/usersettingsstore.cpp` | 100.0 % (59/59) | 100 |
 | `src/core/appconfig.cpp` | 98.8 % (79/80) | 98 |
 | `src/core/pluginhost.cpp` | 98.1 % (152/155) | 97 |
 | `src/core/languagemanager.cpp` | 96.5 % (55/57) | 96 |
-| `src/core/secretvault.cpp` | 94.6 % (53/56) | 94 |
+| `src/core/secretvault.cpp` | 100.0 % (40/40) | 94 |
 | `src/core/plugindependencyresolver.cpp` | 93.3 % (84/90) | 93 |
 
 **service: ai**
@@ -201,13 +201,13 @@ reporting a gap.
 | `src/services/ai/aipredictionlogservice.cpp` | 100.0 % (30/30) | 100 |
 | `src/services/ai/airequestqueue.cpp` | 100.0 % (74/74) | 98 |
 | `src/services/ai/aiyolopostprocessor.cpp` | 100.0 % (84/84) | 100 |
-| `src/services/ai/chatsessionmanager.cpp` | 100.0 % (78/78) | 100 |
-| `src/services/ai/chatsessionstore.cpp` | 100.0 % (62/62) | 100 |
+| `src/services/ai/chatsessionmanager.cpp` | 100.0 % (67/67) | 100 |
+| `src/services/ai/chatsessionstore.cpp` | 100.0 % (70/70) | 100 |
 | `src/services/ai/chatmessage.cpp` | 88.6 % (39/44) | 88 |
-| `src/services/ai/agentactionmanifest.cpp` | 100.0 % (70/70) | 100 |
+| `src/services/ai/agentactionmanifest.cpp` | 100.0 % (65/65) | 100 |
 | `src/services/ai/agentactiondispatcher.cpp` | 100.0 % (32/32) | 96 |
 | `src/services/ai/aiadminclient.cpp` | 75.7 % (28/37) | 75 |
-| `src/services/ai/aiassistant.cpp` | 64.1 % (499/779) | 64 |
+| `src/services/ai/aiassistant.cpp` | 64.0 % (498/778) | 64 |
 | `src/services/ai/aiassistantpayloadbuilder.cpp` | 90.2 % (37/41) | 87 |
 | `src/services/ai/aiserverprocesscontroller.cpp` | 95.4 % (124/130) | 94 |
 | `src/services/ai/aiinferenceguard.cpp` | 75.0 % (30/40) | 75 |
@@ -231,7 +231,7 @@ references a vertex the trim removed.
 | file | measured | floor |
 |------|----------|-------|
 | `src/services/mail/smtpoutbox.cpp` | 87.5 % (14/16) | 87 |
-| `src/services/mail/mailmimeparser.cpp` | 83.8 % (197/235) | 83 |
+| `src/services/mail/mailmimeparser.cpp` | 83.5 % (193/231) | 83 |
 | `src/services/mail/mailservice.cpp` | 32.2 % (78/242) | 32 |
 | `src/services/mail/smtpmailer.cpp` | 21.6 % (37/171) | 21 |
 
@@ -290,7 +290,7 @@ references a vertex the trim removed.
 | `src/utils/abstractribbonpanel.cpp` | 100.0 % (42/42) | 100 |
 | `src/utils/fileutilities.cpp` | 100.0 % (70/70) | 100 |
 | `src/utils/iconfactory.cpp` | 100.0 % (19/19) | 100 |
-| `src/utils/htmlutilities.cpp` | 95.3 % (41/43) | 95 |
+| `src/utils/htmlutilities.cpp` | 95.7 % (45/47) | 95 |
 | `src/utils/customprogressdialog.cpp` | 95.2 % (59/62) | 95 |
 | `src/utils/stylemanager.cpp` | 90.2 % (46/51) | 90 |
 | `src/utils/moderndialog.cpp` | 78.6 % (55/70) | 78 |
@@ -304,9 +304,9 @@ references a vertex the trim removed.
 | `src/modules/aiassistantplugin/aiassistantribbonui.cpp` | 100.0 % (10/10) | 100 |
 | `src/modules/aiassistantplugin/aiattachmentpreviewfactory.cpp` | 100.0 % (13/13) | 100 |
 | `src/modules/aiassistantplugin/chatimageviewer.cpp` | 100.0 % (35/35) | 100 |
-| `src/modules/aiassistantplugin/chatbotdockwidget.cpp` | 100.0 % (222/222) | 96 |
+| `src/modules/aiassistantplugin/chatbotdockwidget.cpp` | 100.0 % (230/230) | 96 |
 | `src/modules/aiassistantplugin/aiassistantplugin.cpp` | 31.2 % (181/580) | 18 |
-| `src/modules/aiassistantplugin/chatmessagerenderer.cpp` | 100.0 % (594/594) | 100 |
+| `src/modules/aiassistantplugin/chatmessagerenderer.cpp` | 100.0 % (562/562) | 100 |
 
 **plugin: AI processor**
 
@@ -314,7 +314,7 @@ references a vertex the trim removed.
 |------|----------|-------|
 | `src/modules/aiprocessorplugin/aiprocessorribbonui.cpp` | 100.0 % (17/17) | 100 |
 | `src/modules/aiprocessorplugin/videotrackerthread.cpp` | 82.9 % (58/70) | 82 |
-| `src/modules/aiprocessorplugin/aitraindockwidget.cpp` | 39.4 % (61/155) | 38 |
+| `src/modules/aiprocessorplugin/aitraindockwidget.cpp` | 39.6 % (61/154) | 38 |
 | `src/modules/aiprocessorplugin/aiprocessorplugin.cpp` | 45.9 % (209/455) | 45 |
 
 **plugin: reconstruction**
@@ -322,7 +322,7 @@ references a vertex the trim removed.
 | file | measured | floor |
 |------|----------|-------|
 | `src/modules/reconstructionplugin/reconstructionribbonui.cpp` | 100.0 % (21/21) | 100 |
-| `src/modules/reconstructionplugin/reconstructionplugin.cpp` | 21.3 % (44/207) | 21 |
+| `src/modules/reconstructionplugin/reconstructionplugin.cpp` | 80.3 % (171/213) | 21 |
 
 **plugin: send mail**
 
@@ -330,7 +330,7 @@ references a vertex the trim removed.
 |------|----------|-------|
 | `src/modules/sendmailplugin/mailinboxitemfactory.cpp` | 100.0 % (30/30) | 100 |
 | `src/modules/sendmailplugin/sendmailribbonui.cpp` | 100.0 % (7/7) | 100 |
-| `src/modules/sendmailplugin/mailmessageformatter.cpp` | 84.7 % (83/98) | 84 |
+| `src/modules/sendmailplugin/mailmessageformatter.cpp` | 84.0 % (79/94) | 84 |
 | `src/modules/sendmailplugin/mailfilterdialog.cpp` | 81.8 % (36/44) | 81 |
 | `src/modules/sendmailplugin/mailsettingsdialog.cpp` | 65.6 % (42/64) | 65 |
 | `src/modules/sendmailplugin/sendmailplugin.cpp` | 47.7 % (21/44) | 47 |
@@ -350,7 +350,7 @@ references a vertex the trim removed.
 | `src/modules/userauthplugin/userauthplugin.cpp` | 74.3 % (197/265) | 74 |
 | `src/modules/userauthplugin/changepassworddialog.cpp` | 55.4 % (51/92) | 55 |
 | `src/modules/userauthplugin/avatarcropperdialog.cpp` | 42.2 % (95/225) | 42 |
-| `src/modules/userauthplugin/adminusermanagerdialog.cpp` | 40.6 % (101/249) | 40 |
+| `src/modules/userauthplugin/adminusermanagerdialog.cpp` | 40.1 % (99/247) | 40 |
 
 **plugin: viewer**
 
@@ -498,12 +498,15 @@ guards that coverage can only say are *executed*:
   QObject tree would stay alive),
 * `PluginDependencyResolver` unknown phase, missing dependency, dependency
   cycle,
-* `SecretVault` legacy-plaintext passthrough + empty-stays-empty + **fail-closed
+* `SecretVault` rejection of unprotected Windows values + empty-stays-empty + **fail-closed
   on a protection failure** (mutation: downgrade the secret to cleartext),
 * `UserSettingsStore` **a secret key never reaches the plaintext namespace**
-  (mutation: the preference API bypasses the vault) and **the migration
-  retires the plaintext copy** (mutation: seal a second copy and leave the
-  cleartext one),
+  (mutation: the preference API bypasses the vault). Missing secrets do
+  not fall back to a plaintext preference.
+* Offline conversion rejects conflicting credentials and refuses to
+  restore over changed data. Windows rejects unsealed attachments and
+  default keys. An unreadable chat disables saving. The action manifest
+  accepts only canonical ids.
 * `CryptoUtils` PBKDF2 iteration count + **the ceiling on the stored work
   factor** (mutation: a tampered credential file may ask for an unbounded
   number of iterations),
@@ -667,4 +670,4 @@ Discipline (mirrors `AIAssistant/scripts/mutation_check.py`):
   build (or run the gate in CI) while it runs;
 * `--only SUBSTR` runs a subset by label.
 
-Release target for the extended suite is **115/115 killed, 0 survived, 0 stale, 0 invalid**.
+Release target for the extended suite is **124/124 killed, 0 survived, 0 stale, 0 invalid**.

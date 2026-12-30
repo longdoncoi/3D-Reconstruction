@@ -15,7 +15,6 @@ import time
 from typing import Any
 
 from ..domain.errors import AuthorizationError, NotFoundError, UnprocessableRequestError
-from ..domain.memory import DEFAULT_MEMORY_OWNER
 from ..domain.notifications import NotificationStatus
 from ..observability.tracing import attach_inbound_traceparent
 from ..orchestration.state import Step
@@ -41,7 +40,7 @@ class UIActionService(ContextService):
     def ui_action_result(self, request: AgentUiActionResultRequest) -> dict[str, Any]:
         """Process a desktop UI action result and continue the agent workflow."""
         with self._ctx.pending_lock:
-            action = self._ctx.pending_actions.pop(request.request_id, None)
+            action = self._take_pending(request.request_id)
             # The ack resumes the run that parked the action, so it is bound to
             # that run's session exactly like ``ApprovalService.approve``: the
             # request id alone is a capability that a stale or queued client
@@ -66,9 +65,7 @@ class UIActionService(ContextService):
             raise NotFoundError(msg)
 
         params = action["params"]
-        # The parked entry carries the owner of the run that opened this
-        # desktop action; legacy entries fall back to the desktop default.
-        owner = action.get("owner", DEFAULT_MEMORY_OWNER)
+        owner = action["owner"]
         # Plugin metadata cannot turn a failed ACK into a successful action.
         success = (request.success and request.result.get("success", True) is True
                    and request.result.get("action", params["action"]) == params["action"]

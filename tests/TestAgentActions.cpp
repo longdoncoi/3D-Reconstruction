@@ -231,25 +231,17 @@ private slots:
         QCOMPARE(explicitPath.value("path").toString(), QString("C:/custom.png"));
     }
 
-    /// `canonicalize()` is the Qt-side gate in front of every agent action:
-    /// the Python server and the desktop read the SAME manifest, so an alias
-    /// must resolve to the canonical id and a stale/invalid action must be
-    /// refused with a concrete message instead of being emitted.
-    void testCanonicalizeResolvesAliasesAndStampsTheAction() {
+    /// Retired identifiers cannot dispatch, even from a stale manifest.
+    void testCanonicalizeRejectsAliasesAndStampsTheAction() {
         QTemporaryDir tmp;
         QVERIFY(tmp.isValid());
         FakeAppPaths paths = writeManifest(tmp.path());
-
-        // An alias is resolved to its canonical id — the plugins only ever
-        // see the canonical action (there is no alias handling in a plugin).
-        QString action = "mail.inbox";
         QVariantMap params;
         QString error;
-        QVERIFY(AgentActionManifest::canonicalize(action, params, &error, &paths));
-        QCOMPARE(action, QString("mail.open"));
-        QVERIFY(error.isEmpty());
-        // The action is stamped into the parameters handed to the plugin.
-        QCOMPARE(params.value("action").toString(), QString("mail.open"));
+        QVERIFY(!AgentActionManifest::canonicalize("mail.inbox", params, &error, &paths));
+        QVERIFY(!error.isEmpty());
+        QVERIFY(params.isEmpty());
+        QVERIFY(!AgentActionManifest::canonicalize("", params, &error, &paths));
 
         // The canonical id itself passes through unchanged.
         QString canonical = "mail.open";

@@ -7,7 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
-bool AgentActionManifest::canonicalize(QString &action, QVariantMap &parameters, QString *error, IAppPaths* paths) {
+bool AgentActionManifest::canonicalize(const QString &action, QVariantMap &parameters, QString *error, IAppPaths* paths) {
     const QString root = paths ? paths->projectRootDir() : QString();
     const QString path = root + "/Config/agent_action_manifest.json";
     QFile file(path);
@@ -19,13 +19,8 @@ bool AgentActionManifest::canonicalize(QString &action, QVariantMap &parameters,
     QJsonObject definition;
     for (const QJsonValue &value : actions) {
         const QJsonObject candidate = value.toObject();
-        bool isAlias = false;
-        for (const QJsonValue &alias : candidate.value("aliases").toArray()) {
-            isAlias |= alias.toString() == action;
-        }
-        if (candidate.value("id").toString() == action || isAlias) {
+        if (!action.isEmpty() && candidate.value("id").toString() == action) {
             definition = candidate;
-            action = candidate.value("id").toString();
             break;
         }
     }

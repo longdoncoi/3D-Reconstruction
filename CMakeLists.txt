@@ -965,6 +965,13 @@ endif()
 # ─── 13. Plugins ─────────────────────────────────────────────────────────────
 add_subdirectory(src/modules)
 
+# Separate maintenance tool. No upgrade routines are linked into the desktop.
+add_library(QtUpgradeSupport STATIC tools/upgrade/QtDataUpgrade.cpp)
+target_include_directories(QtUpgradeSupport PUBLIC tools/upgrade PRIVATE src/core)
+target_link_libraries(QtUpgradeSupport PUBLIC Qt6::Core AppCore)
+add_executable(QtDataUpgrade tools/upgrade/main.cpp)
+target_link_libraries(QtDataUpgrade PRIVATE QtUpgradeSupport)
+
 # ─── 13. Testing ─────────────────────────────────────────────────────────────
 if(BUILD_TESTING)
     enable_testing()
@@ -978,7 +985,7 @@ include(GNUInstallDirs)
 set(CMAKE_INSTALL_PREFIX "${CMAKE_BINARY_DIR}/install" CACHE PATH
     "Default install prefix for this project")
 
-install(TARGETS 3D-Reconstruction AppCore
+install(TARGETS 3D-Reconstruction AppCore QtDataUpgrade
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 

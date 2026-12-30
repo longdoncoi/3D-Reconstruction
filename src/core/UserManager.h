@@ -19,15 +19,10 @@
  *
  * AppShell owns one instance for the application lifetime and registers the
  * same object under each narrow interface. Production consumers resolve the
- * capability they need from ServiceRegistry; the private instance() helper is
- * retained only for isolated legacy test fixtures.
+ * capability they need from ServiceRegistry.
  */
 class AppShell;
 class QSettings;
-class TestUserManagerCrypto; // regex test access
-class TestMailCredentialLifecycle; // credential lifecycle test access
-class TestSmtpOutbox; // SMTP outbox test access
-
 class APP_EXPORT UserManager : public QObject, public IUserManager {
     Q_OBJECT
 public:
@@ -37,15 +32,6 @@ public:
 
 
 private:
-    /// Legacy test seam: preserved only for test fixtures that exercise
-    /// UserManager without building an AppShell composition root.
-    /// Production code never uses this: UserManager is instantiated and owned
-    /// by AppShell and registered in ServiceRegistry.
-    static UserManager* instance();
-    friend class TestUserManagerCrypto;
-    friend class TestMailCredentialLifecycle;
-    friend class TestSmtpOutbox;
-
     // ── IUserManager ──────────────────────────────────────────────────────────
     bool loadConfig(const QString &configPath) override;
     void saveConfig() override;

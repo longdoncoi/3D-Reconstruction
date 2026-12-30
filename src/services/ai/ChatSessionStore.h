@@ -2,6 +2,7 @@
 #define CHAT_SESSION_STORE_H
 
 #include "IAIAssistantService.h"
+#include <optional>
 
 namespace ChatSessionStore {
 
@@ -10,7 +11,7 @@ namespace ChatSessionStore {
 // singleton itself.
 void save(const QList<ChatSession> &sessions, const QString &username,
           const QString &configFilePath);
-QList<ChatSession> load(const QString &username, const QString &configFilePath);
+std::optional<QList<ChatSession>> load(const QString &username, const QString &configFilePath);
 QString generateSessionId();
 QString sessionsPath(const QString &username, const QString &configFilePath);
 

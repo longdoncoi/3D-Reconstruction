@@ -133,14 +133,11 @@ class GitDiffTests(unittest.TestCase):
     def test_policy_gate_refuses_a_blocked_subcommand(self):
         """The sandbox gate runs before any subprocess: a blocked git flag
         surfaces as a diff error without ever reaching ``subprocess.run``."""
-        with mock.patch.object(vcs_tools, "get_paths", return_value=SimpleNamespace(project_root=self.root)):
-            with mock.patch.object(vcs_tools.subprocess, "run") as sub:
-                with mock.patch.object(
-                    vcs_tools, "_subcommand_rejection", return_value="Sandbox: blocked"
-                ):
-                    result = vcs_tools.tool_git_diff({})
-        self.assertIn("Unable to read Git diff", result["error"])
-        sub.assert_not_called()
+        run = self._patch(_fake_completed("diff"))
+        with mock.patch.object(vcs_tools, "_subcommand_rejection", return_value="Sandbox: blocked"):
+            result = vcs_tools.tool_git_diff({})
+        self.assertIn("Sandbox: blocked", result["error"])
+        run.assert_not_called()
 
     def test_executable_gate_refusal_surfaces_as_diff_error(self):
         with mock.patch.object(vcs_tools, "get_paths", return_value=SimpleNamespace(project_root=self.root)):

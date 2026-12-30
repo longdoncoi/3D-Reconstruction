@@ -9,7 +9,7 @@ import json
 import re
 import time
 from collections.abc import Iterator
-from typing import TYPE_CHECKING, Any, Callable, cast
+from typing import TYPE_CHECKING, Any, Callable
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -135,12 +135,7 @@ def _stream_chat_completion(
                 request.max_tokens,
                 completion_token_budget(llm_n_ctx, estimated_tokens),
             )
-            stream_fn = (
-                backend.generate
-                if hasattr(backend, "generate")
-                else cast(Any, backend).create_chat_completion
-            )
-            for chunk in stream_fn(
+            for chunk in backend.generate(
                 messages=messages,
                 max_tokens=max_tokens,
                 temperature=request.temperature,
@@ -410,15 +405,7 @@ def build_chat_router(
                 # single-threaded llama context; ``llm_lock`` only guards the
                 # handle swap itself, and the lease already keeps the reload
                 # from swapping it. A ``None`` backend was refused above.
-                # ``generate`` is the port; the raw llama.cpp call is the
-                # legacy fallback for a handle that predates it, so stepping
-                # outside the protocol there is deliberate.
-                stream_fn = (
-                    backend.generate
-                    if hasattr(backend, "generate")
-                    else cast(Any, backend).create_chat_completion
-                )
-                for chunk in stream_fn(
+                for chunk in backend.generate(
                     messages=messages,
                     max_tokens=max_tokens,
                     temperature=request.temperature,

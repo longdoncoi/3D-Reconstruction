@@ -23,7 +23,7 @@ For Python read the common setup plus the selected section.
 | --- | --- |
 | Instructions or docs only | Stay in docs. Validate references and examples. For this file, architecture or test docs run `cmake "-DSOURCE_DIR=$($PWD.Path)" -P tests/CheckDocs.cmake` from the root in PowerShell. |
 | Qt/C++ or CMake | `src/`, `tests/`. Plugins use `src/include/I*.h` and `src/utils/`. See [contracts](Docs/agents/cpp.md) by topic and [build and gates](Docs/agents/cpp-checks.md). |
-| Python service | `AIAssistant/` → [service gates](Docs/agents/python.md#aiassistant) (811 mutants, ADR 0032–0068). |
+| Python service | `AIAssistant/` → [service gates](Docs/agents/python.md#aiassistant) (818 mutants, ADR 0032–0069). |
 | YOLO training, export or models | `AIComputerVision/` → [cvtrain gates](Docs/agents/python.md#cvtrain). |
 | GitHub Actions | `.github/workflows/` → [CI checks](Docs/agents/ci.md). |
 

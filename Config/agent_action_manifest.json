@@ -1,6 +1,6 @@
 {
-  "version": 3,
-  "description": "Canonical desktop-agent action contract shared by Python and Qt. v2 adds 'description' (shown to the LLM), 'intents' (phrases matched against plan steps) and 'aliases'. v3 adds 'sample_data' (demo fixtures the Qt app falls back to when an action needs an input the caller did not provide).",
+  "version": 4,
+  "description": "Python and Qt accept exact action ids. Intents rank plan steps. The optional sample_data section supplies demo fixtures.",
   "workflows": [
     {
       "id": "reconstruction.load_and_start",
@@ -269,9 +269,6 @@
     },
     {
       "id": "mail.open",
-      "aliases": [
-        "mail.inbox"
-      ],
       "description": "Open the mail dock (inbox).",
       "intents": [
         "mở hộp thư",

@@ -213,28 +213,3 @@ void PointCloudFilter::voxelGrid(std::vector<cv::Point3f> &pts,
     }
     qDebug() << "VoxelGrid: kept" << pts.size() << "/" << n;
 }
-
-void PointCloudFilter::densityFilter(std::vector<cv::Point3f> &pts,
-                                      std::vector<cv::Vec3b>   &cols,
-                                      float radius, int minNeighbors)
-{
-    if (pts.empty()) return;
-    size_t n = pts.size();
-    std::vector<bool> keep(n, false);
-    for (size_t i = 0; i < n; ++i) {
-        int cnt = 0;
-        for (size_t j = 0; j < n; ++j) {
-            if (i == j) continue;
-            float dx = pts[i].x - pts[j].x;
-            float dy = pts[i].y - pts[j].y;
-            float dz = pts[i].z - pts[j].z;
-            if (std::sqrt(dx*dx + dy*dy + dz*dz) < radius && ++cnt >= minNeighbors) break;
-        }
-        if (cnt >= minNeighbors) keep[i] = true;
-    }
-    std::vector<cv::Point3f> np; std::vector<cv::Vec3b> nc;
-    for (size_t i = 0; i < n; ++i)
-        if (keep[i]) { np.push_back(pts[i]); nc.push_back(cols[i]); }
-    qDebug() << "DensityFilter: kept" << np.size() << "/" << n;
-    pts.swap(np); cols.swap(nc);
-}

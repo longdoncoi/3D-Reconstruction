@@ -63,14 +63,13 @@ REPO = BASE.parent
 LOCK_PATH = BASE / "scripts" / ".mutation_check.lock"
 
 #: Files the sandbox needs so the suite behaves exactly as it does in the
-#: repository: the package, its tests, the entry point, the README the
+#: repository: the package, its tests, the README the
 #: architecture test reads, the requirement files the toolchain tripwire reads,
 #: and the C++ sources the cross-language contract tests compare against. A
 #: file the suite reads but the sandbox does not copy would turn its guard into
 #: a skip — and a skip is not a verdict.
 SANDBOX_PACKAGE = ("cvtrain", "tests")
 SANDBOX_FILES = (
-    "TrainModel.py",
     "pyproject.toml",
     "README.md",
     "requirements.txt",
@@ -103,7 +102,7 @@ class Mutant:
 #: Python service's ``MIN_MUTANTS``, ADR 0032, and the C++ gate's.)
 #:
 #: Measured 2026-10-25: 126 mutants, 126 killed, 0 survived, 0 stale (+1 auto-downloaded weights provenance mutant).
-MIN_MUTANTS = 127
+MIN_MUTANTS = 129
 
 MUTANTS: tuple[Mutant, ...] = (
     # ── Provenance: the skip rule is fail-closed, field by field ───────────
@@ -190,9 +189,9 @@ MUTANTS: tuple[Mutant, ...] = (
     ),
     Mutant(
         "cvtrain/config.py",
-        "defaults = tuple(key for key in DEFAULT_MODELS if key in reg)",
-        "defaults = tuple(reg.keys())",
-        "an empty selection trains every registered model",
+        "if not requested:",
+        "if False:",
+        "an empty selection passes model resolution",
     ),
     Mutant(
         "cvtrain/config.py",
@@ -615,13 +614,13 @@ MUTANTS: tuple[Mutant, ...] = (
         "cvtrain/fsio.py",
         "os.replace(tmp_name, path)",
         "pass",
-        "the atomic manifest write degenerates into a non-atomic one",
+        "the staged manifest or model never replaces its destination",
     ),
     Mutant(
         "cvtrain/fsio.py",
-        "os.replace(tmp_name, dst)",
+        "os.fsync(handle)",
         "pass",
-        "the atomic publish degenerates into a non-atomic one",
+        "the staged artifact is published without syncing its contents",
     ),
     Mutant(
         "cvtrain/fsio.py",
@@ -875,6 +874,18 @@ MUTANTS: tuple[Mutant, ...] = (
         "the exporter is not driven by the request the manifest records",
     ),
     # ── CLI and exit codes: the contract with the desktop app ──────────────
+    Mutant(
+        "cvtrain/cli.py",
+        "allow_abbrev=False,",
+        "allow_abbrev=True,",
+        "a partial flag selects a model without an explicit choice",
+    ),
+    Mutant(
+        "cvtrain/cli.py",
+        "if not args.models:",
+        "if False:",
+        "a training request is accepted without an explicit model selection",
+    ),
     Mutant(
         "cvtrain/cli.py",
         "if args.write_manifest:",

@@ -68,8 +68,9 @@ class MigrateStateRowBindingTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
-        self.db_path = self.root / "tasks.sqlite"
+        self.root = Path(self._tmp.name) / "AIAssistant"
+        self.db_path = self.root / "Cache" / "tasks.sqlite"
+        self.db_path.parent.mkdir(parents=True)
         self.module = _load_script()
         self.module.get_paths = lambda: SimpleNamespace(data_dir=self.root)
         self._env = mock.patch.dict("os.environ", {"AI_STORAGE_KEY": _key_text()}, clear=False)
@@ -175,7 +176,7 @@ class MigrateStateRowBindingTests(unittest.TestCase):
 
     def test_the_script_refuses_without_a_configured_key(self) -> None:
         self._row_bound_state()
-        with mock.patch.dict("os.environ", {}, clear=True):
+        with mock.patch.dict("os.environ", {"AI_STORAGE_KEY_FILE": str(self.root / "missing")}, clear=True):
             with self.assertRaises(StorageCryptoError):
                 self.module.main([])
 

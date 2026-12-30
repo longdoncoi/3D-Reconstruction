@@ -43,7 +43,7 @@ public:
 private:
     QSettings *m_settings = nullptr;
     QMap<QString, UserInfo> m_users;
-    QMap<QString, QString> m_passwordHashes; // username -> PBKDF2/legacy hash
+    QMap<QString, QString> m_passwordHashes; // username -> PBKDF2 hash
 };
 
 #endif // USER_ACCOUNT_STORE_H

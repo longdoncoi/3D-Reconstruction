@@ -37,7 +37,7 @@ namespace AppConstants { namespace AIAssistant {
     inline QString detectionModelFile()     { return QStringLiteral("yolo11n.onnx"); }
     inline QString segmentationModelFile()  { return QStringLiteral("yolo11n-seg.onnx"); }
     inline QString trackingModelFile()      { return QStringLiteral("yolo11x-tracking.onnx"); }
-    inline QString trainScript()            { return QStringLiteral("TrainModel.py"); }
+    inline QString trainModule()            { return QStringLiteral("cvtrain.cli"); }
     constexpr int    TENSORBOARD_PORT           = 6006;
     constexpr int    TENSORBOARD_WAIT_SECONDS   = 30;
     inline QString tensorboardUrl() {
@@ -46,8 +46,6 @@ namespace AppConstants { namespace AIAssistant {
 } namespace Chat {
     constexpr int SESSION_TITLE_MAX_LENGTH = 30;
 } namespace Format {
-    inline QString dateForFolder()      { return QStringLiteral("yyyy-MM-dd"); }
-    inline QString dateTimeForFile()    { return QStringLiteral("yyyyMMdd_HHmmss"); }
     inline QString sessionDateTime()    { return QStringLiteral("dd/MM HH:mm"); }
     inline QString chatTimestamp()      { return QStringLiteral("HH:mm"); }
 } }

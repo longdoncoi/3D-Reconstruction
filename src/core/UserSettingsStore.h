@@ -46,24 +46,7 @@ public:
     /// True when @p key names a secret value.
     static bool isSecretKey(const QString &key);
 
-    /// Move every legacy plaintext secret into the protected namespace and
-    /// delete the plaintext copy: the per-user "pref_<key>" entries of the
-    /// secret keys, plus the SMTP password. Returns the number of migrated
-    /// values. A value that cannot be protected is left untouched (never
-    /// deleted) so the user does not silently lose it.
-    int migrateLegacySecrets();
-
 private:
-    /// Store @p value under "User_<username>/secret_<key>", encrypted, and
-    /// retire any plaintext copy. Returns false when the value could not be
-    /// protected (the stored value is then left untouched — never downgraded).
-    bool storeSecret(const QString &username, const QString &key, const QString &value);
-
-    /// Read "User_<username>/secret_<key>" and migrate a legacy plaintext
-    /// preference of the same name into the protected namespace.
-    QString readSecret(const QString &username, const QString &key,
-                       const QString &defaultVal) const;
-
     QSettings *m_settings = nullptr;
 };
 

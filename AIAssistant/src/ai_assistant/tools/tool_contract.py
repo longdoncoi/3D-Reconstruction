@@ -4,7 +4,6 @@ from __future__ import annotations
 from typing import Any
 
 from ai_assistant.domain.specialists import READ_ONLY_TOOLS, TOOL_SPECIALISTS
-from ai_assistant.tools.aliases import canonical_tool_name
 from ai_assistant.tools.schema import build_tool_models as _build_tool_models
 from ai_assistant.tools.validation import validate_tool_call
 
@@ -54,23 +53,14 @@ TOOL_CONTRACT_OVERRIDES: dict[str, dict[str, Any]] = {
 def tool_contract_for(name: str) -> dict[str, Any]:
     """Resolve the effective policy contract for a tool name, fail-closed.
 
-    An alias resolves to its canonical tool first, so the friendly
-    ``app_action_*`` spellings can never receive the read-only default while
-    the canonical desktop action is restricted.  The read-only default is
-    available only to a name in the domain's ``READ_ONLY_TOOLS`` set; an
-    unknown name is a policy gap and raises at bootstrap instead of silently
-    receiving the weakest contract (the review's "unlisted tool" finding).
+    Only explicitly registered read-only tools may use the default contract.
     """
-    canonical = canonical_tool_name(name)
-    override = TOOL_CONTRACT_OVERRIDES.get(canonical)
-    if override is None and canonical not in READ_ONLY_TOOLS:
-        msg = (
-            f"No tool policy exists for {name!r}"
-            + (f" (canonical {canonical!r})" if canonical != name else "")
-        )
+    override = TOOL_CONTRACT_OVERRIDES.get(name)
+    if override is None and name not in READ_ONLY_TOOLS:
+        msg = f"No tool policy exists for {name!r}"
         raise ValueError(msg)
     contract = {**DEFAULT_CONTRACT, **(override or {})}
-    contract["specialists"] = TOOL_SPECIALISTS.get(canonical, frozenset())
+    contract["specialists"] = TOOL_SPECIALISTS.get(name, frozenset())
     return contract
 
 

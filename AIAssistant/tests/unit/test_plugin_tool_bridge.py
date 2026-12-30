@@ -112,12 +112,17 @@ class MergePluginToolsTests(unittest.TestCase):
             "spec": _spec("app_action_viewer"),
             "executor": object(),
         })()
-        plugins.register_tool(entry.spec, entry.executor)
-
+        with self.assertRaisesRegex(ValueError, "Reserved tool name"):
+            plugins.register_tool(entry.spec, entry.executor)
         self.assertIsNone(tool_definition_from_plugin(entry))
         self.assertEqual(merge_plugin_tools(registry, plugins), frozenset())
 
     def test_a_malformed_registry_entry_is_skipped(self) -> None:
+        registry = ToolRegistry()
+        plugins = PluginRegistry(frozenset({"acme"}))
+        plugins.register_tool(_spec("missing_handler"), None)
+        self.assertEqual(merge_plugin_tools(registry, plugins), frozenset())
+        self.assertIsNone(registry.get("missing_handler"))
         entry = type("Entry", (), {"spec": object(), "executor": object()})()
         self.assertIsNone(tool_definition_from_plugin(entry))
         self.assertIsNone(tool_definition_from_plugin(object()))

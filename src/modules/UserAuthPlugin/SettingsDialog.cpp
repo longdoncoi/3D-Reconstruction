@@ -350,9 +350,9 @@ void SettingsDialog::setupUi() {
     apiKey->setPlaceholderText(
         UserAuthPlugin::translate("settings.ai.api_key_placeholder"));
     apiKey->setText(
-        m_users->getUserPref(m_username, "ai_api_key", ""));
+        m_users->getUserSecret(m_username, "ai_api_key", ""));
     connect(apiKey, &QLineEdit::textChanged, this, [this](const QString &text) {
-      m_users->setUserPref(m_username, "ai_api_key", text);
+      m_users->setUserSecret(m_username, "ai_api_key", text);
     });
     form->addRow(UserAuthPlugin::translate("settings.ai.api_key"), apiKey);
 

@@ -9,10 +9,11 @@ from html import unescape
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request, build_opener
 
 from defusedxml import ElementTree
 
+from ai_assistant.adapters.http_policy import NoRedirect
 from ai_assistant.settings import WebSearchSettings
 
 _VIETNAM = timezone(timedelta(hours=7))
@@ -88,14 +89,6 @@ class WebSearchChallengeError(RuntimeError):
         ),
     ) -> None:
         super().__init__(message)
-
-
-class _NoRedirect(HTTPRedirectHandler):
-    """Do not send a user's query to a search endpoint's redirect target."""
-
-    def redirect_request(self, req: Any, fp: Any, code: int, msg: str,
-                         headers: Any, newurl: str) -> None:
-        return None
 
 
 class _ResultParser(HTMLParser):
@@ -189,7 +182,7 @@ class HtmlWebSearchClient:
     def __init__(self, settings: WebSearchSettings,
                  open_request: Callable[..., Any] | None = None) -> None:
         self._settings = settings
-        self._open = open_request or build_opener(_NoRedirect()).open
+        self._open = open_request or build_opener(NoRedirect()).open
 
     @property
     def enabled(self) -> bool:

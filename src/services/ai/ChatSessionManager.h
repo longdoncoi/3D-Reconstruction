@@ -48,11 +48,6 @@ public:
     bool rename(const QString &id, const QString &title);
     /// Replaces the whole list (persistence load); makes the last one current.
     void replaceAll(QList<ChatSession> sessions);
-    /// Gives every placeholder-titled session that already holds a user prompt
-    /// the title of that prompt (data written before auto-title cleared the
-    /// flag). Returns true when at least one title was repaired.
-    bool adoptPromptTitles();
-
     // ── Persistence (delegates to ChatSessionStore) ──────────────────────────
     void load(const QString &username, const QString &configFilePath);
     void save(const QString &username, const QString &configFilePath) const;
@@ -62,6 +57,7 @@ private:
 
     QList<ChatSession> m_sessions;
     QString m_currentId;
+    bool m_saveEnabled = true;
 };
 
 #endif // CHATSESSIONMANAGER_H

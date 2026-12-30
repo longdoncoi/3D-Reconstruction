@@ -8,8 +8,6 @@
 namespace {
 
 // Password storage format: "pbkdf2$<iterations>$<salt-hex>$<hash-hex>".
-// Legacy values are bare SHA-256 hex strings and are transparently upgraded
-// the next time the user proves the password at login.
 constexpr const char *kPbkdf2Prefix = "pbkdf2$";
 constexpr int kPbkdf2Iterations = 100000;
 constexpr int kSaltBytes = 16;
@@ -67,33 +65,19 @@ QString hashPassword(const QString &password)
 
 CRYPTO_NOINLINE bool verifyPassword(const QString &password, const QString &storedHash)
 {
-    // The two credential formats end in the same comparison, but they are
-    // kept in separate branches: the compiler would otherwise fold the two
-    // returns into one block of code, and the coverage exporter would then
-    // report the modern-format comparison as never executed.
-    bool matches = false;
-    if (storedHash.startsWith(QString::fromLatin1(kPbkdf2Prefix))) {
-        const QStringList parts =
-            storedHash.mid(sizeof(kPbkdf2Prefix) - 1).split(kHashPrefixShell);
-        if (parts.size() != 3) return false;
-        bool okIterations = false;
-        const int iterations = parts[0].toInt(&okIterations);
-        const QByteArray salt = QByteArray::fromHex(parts[1].toLatin1());
-        const QByteArray expected = QByteArray::fromHex(parts[2].toLatin1());
-        if (!okIterations || iterations <= 0 || iterations > kMaxPbkdf2Iterations
-            || salt.size() < kSaltBytes / 2 || expected.isEmpty())
-            return false;
-        const QByteArray candidate = pbkdf2HmacSha256(password.toUtf8(), salt, iterations);
-        if (!candidate.isEmpty())
-            matches = constantTimeEquals(expected, candidate);
-    } else {
-        // Legacy single-pass SHA-256 format; login() upgrades to PBKDF2
-        // after this helper accepts the password. The comparison is constant
-        // time as well: the legacy format is still in the field, and a timing
-        // oracle would work just as well on it.
-        matches = constantTimeEquals(sha256Hex(password).toLatin1(), storedHash.toLatin1());
-    }
-    return matches;
+    if (!isModernPasswordHash(storedHash)) return false;
+    const QStringList parts =
+        storedHash.mid(sizeof(kPbkdf2Prefix) - 1).split(kHashPrefixShell);
+    if (parts.size() != 3) return false;
+    bool okIterations = false;
+    const int iterations = parts[0].toInt(&okIterations);
+    const QByteArray salt = QByteArray::fromHex(parts[1].toLatin1());
+    const QByteArray expected = QByteArray::fromHex(parts[2].toLatin1());
+    if (!okIterations || iterations <= 0 || iterations > kMaxPbkdf2Iterations
+        || salt.size() < kSaltBytes / 2 || expected.isEmpty())
+        return false;
+    const QByteArray candidate = pbkdf2HmacSha256(password.toUtf8(), salt, iterations);
+    return !candidate.isEmpty() && constantTimeEquals(expected, candidate);
 }
 
 bool isModernPasswordHash(const QString &storedHash)

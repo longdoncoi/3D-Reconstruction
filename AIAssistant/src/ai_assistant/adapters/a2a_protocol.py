@@ -330,21 +330,6 @@ class A2ARouter:
         return outcome
 
 
-# ── Compatibility probe ───────────────────────────────────────────────────
-
-def a2a_available() -> bool:
-    """The shipped A2A transport is available without an optional SDK."""
-    return True
-
-
-# NOTE (ADR 0013): this module used to carry its own ``_text_message`` /
-# ``_safe_value`` / ``task_payload`` copies left behind by the ADR 0005 split.
-# They had no caller, hardcoded ``"state": "submitted"``, used a placeholder
-# timestamp and applied a second redaction key set that bypassed the domain
-# policy (ADR 0010). ``ai_assistant.adapters.a2a_payloads`` owns payload
-# building and redaction for every A2A surface.
-
-
 # ── Agent Card builder ──────────────────────────────────────────────────────
 
 
@@ -418,6 +403,5 @@ __all__ = [
     "AgentSkill",
     "RemoteAgent",
     "RemoteAgentRegistry",
-    "a2a_available",
     "build_agent_card",
 ]

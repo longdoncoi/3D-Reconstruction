@@ -3,9 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from ..ports import LLMBackend
-
-__all__ = ["LLMBackend", "PromptBuilder"]
+__all__ = ["PromptBuilder"]
 
 
 class PromptBuilder(Protocol):

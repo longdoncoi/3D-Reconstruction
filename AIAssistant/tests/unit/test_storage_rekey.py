@@ -321,8 +321,8 @@ class RekeyToolTests(unittest.TestCase):
     def _workspace(self, directory: Path) -> Path:
         """A state directory with one task, one event and one pending action."""
         state = directory / "state"
-        state.mkdir()
-        store = SqliteTaskStore(state / "tasks.sqlite", cipher=_cipher(_OLD_KEY))
+        (state / "Cache").mkdir(parents=True)
+        store = SqliteTaskStore(state / "Cache" / "tasks.sqlite", cipher=_cipher(_OLD_KEY))
         task = _task()
         store.create(task)
         store.append_event(task.id, "status", {"secret": "event-secret"})
@@ -331,7 +331,6 @@ class RekeyToolTests(unittest.TestCase):
         pending["act-1"] = {"tool": "write_file"}
         pending.save()
         cache = state / "Cache"
-        cache.mkdir()
         for name in self.script.CACHE_ARTIFACTS:
             (cache / name).write_bytes(b"sealed-artifact")
         return state
@@ -412,7 +411,7 @@ class RekeyToolTests(unittest.TestCase):
     def test_dry_run_writes_nothing(self):
         with tempfile.TemporaryDirectory() as directory:
             state = self._workspace(Path(directory))
-            db_before = (state / "tasks.sqlite").read_bytes()
+            db_before = (state / "Cache" / "tasks.sqlite").read_bytes()
             pending_before = (state / "pending_agent_actions.json").read_bytes()
 
             code, out, err = self._run(
@@ -427,7 +426,7 @@ class RekeyToolTests(unittest.TestCase):
             self.assertIn("pending payloads that would be sealed: 1", out)
             self.assertEqual(err, "")
 
-            self.assertEqual((state / "tasks.sqlite").read_bytes(), db_before)
+            self.assertEqual((state / "Cache" / "tasks.sqlite").read_bytes(), db_before)
             self.assertEqual((state / "pending_agent_actions.json").read_bytes(), pending_before)
             for name in self.script.CACHE_ARTIFACTS:
                 self.assertTrue((state / "Cache" / name).exists())
@@ -451,7 +450,7 @@ class RekeyToolTests(unittest.TestCase):
             for name in self.script.CACHE_ARTIFACTS:
                 self.assertFalse((state / "Cache" / name).exists())
 
-            rotated = SqliteTaskStore(state / "tasks.sqlite", cipher=_cipher(_NEW_KEY))
+            rotated = SqliteTaskStore(state / "Cache" / "tasks.sqlite", cipher=_cipher(_NEW_KEY))
             try:
                 self.assertEqual(
                     [task.message for task in rotated.list()],
@@ -516,8 +515,8 @@ class RekeyToolTests(unittest.TestCase):
     def test_a_corrupt_task_store_aborts_with_a_clear_message(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory) / "state"
-            state.mkdir()
-            (state / "tasks.sqlite").write_bytes(b"not a database")
+            (state / "Cache").mkdir(parents=True)
+            (state / "Cache" / "tasks.sqlite").write_bytes(b"not a database")
             code, _, err = self._run(
                 "--data-dir", str(state),
                 "--old-key", _key_text(_OLD_KEY),

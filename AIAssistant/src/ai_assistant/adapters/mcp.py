@@ -24,8 +24,8 @@ from ..domain.security import (
     classification_at_least,
     principal_for,
 )
+from ..domain.tools import RETIRED_TOOL_NAMES
 from ..ports import ToolGateway
-from ..tools.aliases import canonical_tool_name
 from ..tools.tool_contract import RUNTIME_UNCONFIGURED_RESULT
 
 logger = logging.getLogger("ai_assistant.adapters.mcp")
@@ -221,7 +221,7 @@ def _visible_to_principal(spec: Any, principal: Principal | None) -> bool:
     grant, or whose data ceiling exceeds its clearance, is filtered the same
     way.  Aliases are never separate MCP tools.
     """
-    if canonical_tool_name(str(spec.name)) != spec.name:
+    if spec.name in RETIRED_TOOL_NAMES:
         return False
     if getattr(spec, "requires_approval", False):
         return False

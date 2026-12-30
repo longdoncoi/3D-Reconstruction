@@ -24,24 +24,18 @@ class A2AMessage(BaseModel):
     task_id: str | None = Field(default=None, alias="taskId")
     context_id: str | None = Field(default=None, alias="contextId")
 
-    model_config = {"populate_by_name": True}
-
-
-class SendTaskParams(BaseModel):
-    message: A2AMessage
-    capability: str = "supervisor"
-    context_id: str | None = None
-    metadata: dict[str, Any] = Field(default_factory=dict)
-    classification: DataClassification = DataClassification.INTERNAL
+    model_config = {"extra": "forbid"}
 
 
 class SendMessageConfiguration(BaseModel):
     return_immediately: bool = Field(default=True, alias="returnImmediately")
 
-    model_config = {"populate_by_name": True}
+    model_config = {"extra": "forbid"}
 
 
 class SendMessageParams(BaseModel):
+    model_config = {"extra": "forbid"}
+
     message: A2AMessage
     configuration: SendMessageConfiguration = Field(default_factory=SendMessageConfiguration)
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -59,5 +53,4 @@ __all__ = [
     "ResumeTaskParams",
     "SendMessageConfiguration",
     "SendMessageParams",
-    "SendTaskParams",
 ]

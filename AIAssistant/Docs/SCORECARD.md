@@ -15,13 +15,13 @@
 | Gate | Command | Local checks on 2026-12-30 and dated baselines |
 |------|---------|---------------------|
 | Lint | `python -m ruff check .` | 0 issues |
-| Types | `python -m mypy src/ai_assistant` | 0 issues, 166 files, `strict = true` (3 SDK-boundary modules relax 2 flags, ADR 0022) |
+| Types | `python -m mypy src/ai_assistant` | 0 issues, 165 files, `strict = true` (3 SDK-boundary modules relax 2 flags, ADR 0022) |
 | Layer contracts | `PYTHONPATH=src lint-imports --no-logo` | 10/10 contracts kept; no peer layer imports bootstrap and `internal` imports no `ai_assistant` layer |
 | Byte-compile | `python -m compileall -q evals src` | clean |
-| Tests | `PYTHONPATH=src python -m tests.run_suite` | **2 762 tests**, 0 failures, 10 skipped. Executable `ResourceWarning`/unraisable leak gate (ADR 0056/0058/0060/0061/0062/0063/0064/0065/0066/0067/0068) |
-| Coverage | `PYTHONPATH=src python -m coverage run -m tests.run_suite && python -m coverage report` | **100.00%** — 14 590 statements, 4 078 branches, 0 missed, 0 partial (ADR 0058/0059/0060/0061/0062/0063/0064/0065/0066/0067/0068 full baseline) |
-| Mutation | `PYTHONPATH=src python scripts/mutation_check.py --jobs 2` | **811/811** unique mutants declared (`75/75` targeted killed on `intents.py` and `workflow.py`, 0 survived, 0 stale; combined with prior 804-mutant baseline on untouched files). Isolated workers with green owning-suite preflight (ADR 0056/0058/0059/0060/0061/0062/0063/0064/0065/0066/0067/0068; CI uses 2 workers) |
-| Mutation floor | `scripts/mutation_check.py` | `MIN_MUTANTS = 811` — deleting a mutant now fails the gate (ADR 0032/0052/0053/0054/0055/0056/0057/0058/0059/0060/0061/0062/0063/0064/0065/0066/0067/0068); `PINNED_DECISION_FILES` adds a per-file floor |
+| Tests | `PYTHONPATH=src python -m tests.run_suite` | **2 744 tests**, 0 failures, 10 skipped. Executable `ResourceWarning`/unraisable leak gate (ADR 0056/0058/0060/0061/0062/0063/0064/0065/0066/0067/0068) |
+| Coverage | `PYTHONPATH=src python -m coverage run -m tests.run_suite && python -m coverage report` | **100.00%** — 14 395 statements, 4 026 branches, 0 missed, 0 partial (ADR 0058/0059/0060/0061/0062/0063/0064/0065/0066/0067/0068 full baseline) |
+| Mutation | `PYTHONPATH=src python scripts/mutation_check.py --jobs 2` | **818/818** unique mutants killed on Windows, 0 survived, 0 stale. The seven new mutants cover ownership, storage, action names and maintenance safeguards. CI uses two isolated workers. |
+| Mutation floor | `scripts/mutation_check.py` | `MIN_MUTANTS = 818` — deleting a mutant now fails the gate (ADR 0032/0052/0053/0054/0055/0056/0057/0058/0059/0060/0061/0062/0063/0064/0065/0066/0067/0068); `PINNED_DECISION_FILES` adds a per-file floor |
 | Desktop profile | [Runbook](../deploy/README.md) | On Windows, both pinned CPU models passed the LiteLLM text, SSE, schema, Vision, MCP, offline retrieval and A2A probes. The 8B run also passed sealed-image and simulated Qt acknowledgement checks. Eight existing offscreen Qt tests passed. The coverage gate above measures `src/ai_assistant`. It excludes deployment scripts. |
 | Policy evals | `python evals/run_tool_eval.py`, `python evals/run_agentic_eval.py` | exit 0; tool: 16/16 (adversarial included); agentic: 136 cases / 27 scenarios, 0 failed, **0 skipped** (ADR 0025/0052) |
 | RAG framework eval | `python evals/run_rag_framework_eval.py` | **4/4 pass**; RAGAS 0.4.3 mean context precision **0.9375**, recall **1.0**; DeepEval 4.3.3 mean retrieval-F1 **0.9643**; offline/non-LLM (`requirements-eval.lock` / CI env) |

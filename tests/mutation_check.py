@@ -99,6 +99,78 @@ class Mutant:
 
 MUTANTS: tuple[Mutant, ...] = (
     Mutant(
+        "src/core/AtRestCipher.cpp",
+        "if (!isExplicit || text.trimmed().startsWith(\"dpapi:v1:\")) {",
+        "Q_UNUSED(isExplicit);\n    if (text.trimmed().startsWith(\"dpapi:v1:\")) {",
+        "TestAtRestCipher",
+        "TestAtRestCipher",
+        "a Windows default key in clear text is accepted",
+    ),
+    Mutant(
+        "src/core/AtRestCipher.cpp",
+        "if (!isSealed(sealed)) return {};",
+        "if (!isSealed(sealed)) return sealed;",
+        "TestAtRestCipher",
+        "TestAtRestCipher",
+        "an unsealed Windows attachment passes the runtime boundary",
+    ),
+    Mutant(
+        "tools/upgrade/QtDataUpgrade.cpp",
+        "&& rel != \"Config/Config_User.ini\"",
+        "&& rel != \"Config/Config.ini\"",
+        "TestSecretProtection",
+        "TestSecretProtection",
+        "the profile upgrade skips per-user credentials",
+    ),
+    Mutant(
+        "src/services/ai/AgentActionManifest.cpp",
+        "if (!action.isEmpty() && candidate.value(\"id\").toString() == action) {",
+        "if (candidate.value(\"id\").toString() == action || candidate.value(\"aliases\").toArray().contains(action)) {",
+        "TestAgentActions",
+        "TestAgentActions",
+        "a stale alias can still dispatch a desktop action",
+    ),
+    Mutant(
+        "tools/upgrade/QtDataUpgrade.cpp",
+        "require(current == item[\"after\"].toString(), \"changed_since_cutover\");",
+        "require(true, \"changed_since_cutover\");",
+        "TestChatSessionManager",
+        "TestChatSessionManager",
+        "a rollback overwrites an attachment changed after cutover",
+    ),
+    Mutant(
+        "tools/upgrade/QtDataUpgrade.cpp",
+        "else require(unseal(current) == plain, \"conflicting_secret\");",
+        "else require(true, \"conflicting_secret\");",
+        "TestSecretProtection",
+        "TestSecretProtection",
+        "the upgrade silently discards a conflicting credential",
+    ),
+    Mutant(
+        "src/modules/AIAssistantPlugin/ChatMessageRenderer.cpp",
+        "if (i == 0 || history.at(i - 1).role != ChatRole::AgentTrace) {",
+        "if (i == 0) {",
+        "TestPluginUi",
+        "TestPluginUi",
+        "Agent UI: a committed answer suppresses the next turn's draft",
+    ),
+    Mutant(
+        "src/modules/AIAssistantPlugin/ChatMessageRenderer.cpp",
+        'if (step["type"] == "final_answer" && !step["streaming"].toBool())',
+        'if (step["type"] == "final_answer")',
+        "TestPluginUi",
+        "TestPluginUi",
+        "Agent UI: a streaming draft hides the in-progress result",
+    ),
+    Mutant(
+        "src/utils/HtmlUtilities.cpp",
+        "return htmlTagRe.match(body).hasMatch();",
+        "return !htmlTagRe.match(body).hasMatch();",
+        "TestUtilsLayer",
+        "TestUtilsLayer",
+        "Mail: HTML detection reverses the plain text and formatted body paths",
+    ),
+    Mutant(
         "src/modules/AIAssistantPlugin/AgentTaskProgress.h",
         "&& !state.hasError\n        && !state.hasPlanIncomplete",
         "&& !state.hasPlanIncomplete",
@@ -377,24 +449,22 @@ MUTANTS: tuple[Mutant, ...] = (
         "TestPluginDependencyResolver",
         "dependency cycle not reported",
     ),
-    # ── SecretVault: unprotected legacy values must pass through and be
-    #    migrated on save (treating them as DPAPI blobs loses the secret)
     Mutant(
         "src/core/SecretVault.cpp",
-        "if (!storedValue.startsWith(QString::fromLatin1(kEncodedPrefix))) {",
-        "if (false) {",
+        "if (protectionOf(storedValue) != Protection::Protected) return {};",
+        "if (protectionOf(storedValue) != Protection::Protected) return storedValue;",
         "TestUserManagerCrypto",
         "TestUserManagerCrypto",
-        "legacy plaintext secret treated as an encrypted blob (value lost)",
+        "unprotected secrets are accepted at runtime",
     ),
     # ── SecretVault: empty input stays empty (never store a blob for "")
     Mutant(
         "src/core/SecretVault.cpp",
         "    if (plainValue.isEmpty()) return {};\n\n#ifdef Q_OS_WIN",
-        "    if (false) return {};\n\n#ifdef Q_OS_WIN",
+        "    if (plainValue.isEmpty()) return QString::fromLatin1(kEncodedPrefix);\n\n#ifdef Q_OS_WIN",
         "TestUserManagerCrypto",
         "TestUserManagerCrypto",
-        "empty secret encrypted into a non-empty blob",
+        "an empty secret is stored as a non-empty envelope marker",
     ),
     # ── UserManager: PBKDF2 iteration count is part of the stored credential
     #    contract; weakening it must be visible.
@@ -508,17 +578,13 @@ MUTANTS: tuple[Mutant, ...] = (
         "TestAIAssistant",
         "AgentActionDispatcher: a duplicated step runs the action twice",
     ),
-    # ── ChatSessionManager: the load-time repair must clear the placeholder
-    #    flag, otherwise the sidebar keeps rendering "New Session <date>" for
-    #    histories written before auto-title cleared it (and every start
-    #    rewrites the sealed history).
     Mutant(
         "src/services/ai/ChatSessionManager.cpp",
-        "        session.titleIsDefault = false;\n        changed = true;",
-        "        session.titleIsDefault = true; // mutant: the repair does not stick\n        changed = true;",
+        "m_saveEnabled = sessions.has_value();",
+        "m_saveEnabled = true;",
         "TestChatSessionManager",
         "TestChatSessionManager",
-        "ChatSessionManager: the legacy prompt title never replaces the placeholder",
+        "an unreadable history is replaced with an empty session list",
     ),
     # ── ChatSessionStore: a sealed history must be unsealed before it is
     #    parsed (skipping the step turns the file into unreadable garbage)
@@ -623,22 +689,19 @@ MUTANTS: tuple[Mutant, ...] = (
     #    preference namespace, whichever setter the caller uses.
     Mutant(
         "src/core/UserSettingsStore.cpp",
-        "    if (isSecretKey(key)) {\n        storeSecret(username, key, value);\n        return;\n    }",
-        "    if (false) {\n        storeSecret(username, key, value);\n        return;\n    }",
+        "    if (isSecretKey(key)) {\n        setUserSecret(username, key, value);\n        return;\n    }",
+        "    if (false) {\n        setUserSecret(username, key, value);\n        return;\n    }",
         "TestSecretProtection",
         "TestSecretProtection",
         "a secret key is written in the clear (the preference API bypasses the vault)",
     ),
-    # ── UserSettingsStore: the migration must retire the plaintext copy, not
-    #    only seal a second copy of it.
     Mutant(
         "src/core/UserSettingsStore.cpp",
-        "        m_settings->setValue(\"User_\" + username + \"/secret_\" + key, sealed);\n"
-        "        m_settings->remove(fullKey);",
-        "        m_settings->setValue(\"User_\" + username + \"/secret_\" + key, sealed);",
+        "return secret.isEmpty() ? defaultVal : secret;",
+        'return secret.isEmpty() ? m_settings->value("User_" + username + "/pref_" + key, defaultVal).toString() : secret;',
         "TestSecretProtection",
         "TestSecretProtection",
-        "the legacy plaintext secret is sealed but the cleartext copy stays in the INI",
+        "a missing secret silently falls back to an unprotected preference",
     ),
     # ── UserManager: a password reset needs a proof of ownership — the OTP
     #    that verifyOtp() granted. Without it the service would be a way to
@@ -1464,7 +1527,7 @@ MUTANTS: tuple[Mutant, ...] = (
 # ServiceRegistry read-only surface, GuardedApplication barrier, IAIService
 # loader seam, VideoTrackerThread terminate fallback, teardown rule,
 # MainWindow tab contract).
-MIN_MUTANTS = 115
+MIN_MUTANTS = 124
 
 
 #: Header-only files on the plugin-facing surface carry load-bearing decisions

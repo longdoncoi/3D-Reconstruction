@@ -17,11 +17,11 @@
  * @brief Contract for authentication, OTP and mail-credential storage.
  *
  * Registered in ServiceRegistry so consumers can depend on this interface
- * instead of the concrete singleton. License queries/activation are inherited
+ * instead of the concrete implementation. License queries/activation are inherited
  * from ILicenseService; per-user preferences from IUserPreferences.
  *
  * The concrete implementation (UserManager) is a scoped QApplication-lifetime
- * object owned by AppShell; legacy consumers may resolve the aggregate through:
+ * object owned by AppShell; consumers needing all capabilities can use:
  *   auto* users = ctx->services()->get<IUserManager>();
  *
  * ── Interface Segregation ────────────────────────────────────────────────────
@@ -55,11 +55,6 @@ public:
         "com.3dreconstruction.service.IUserManager";
 
     virtual ~IUserManager() = default;
-
-    /// Translation key for a code; empty for None/Unknown (callers then keep
-    /// the service-provided message). Kept here for the callers that still
-    /// hold the aggregate; new code uses authErrorKey() from UserTypes.h.
-    static QString authErrorKey(AuthError code) { return ::authErrorKey(code); }
 };
 
 #endif // IUSERMANAGER_H

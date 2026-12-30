@@ -34,7 +34,8 @@
  *      back to %APPDATA% and then to ~/AppData/Local) or
  *      $XDG_CONFIG_HOME/3d-reconstruction/ai_assistant.key (POSIX, falling
  *      back to ~/.config). It is created exactly once (exclusive create,
- *      owner-only) and reused from then on.
+ *      owner-only) and reused from then on. Windows requires the dpapi:v1:
+ *      envelope shared with the Python service for this default file.
  *
  * Without a platform AEAD backend (a non-Windows build) seal() returns the
  * plaintext unchanged and open() returns its input unchanged: the payload
@@ -67,8 +68,7 @@ public:
     static QByteArray seal(const QByteArray &plain, const QString &context);
 
     /// Unseal an envelope. A payload without the marker is returned unchanged
-    /// (a legacy plaintext file written before the envelope existed); a
-    /// sealed payload that cannot be authenticated returns an empty array.
+    /// only on platforms without an AEAD backend. Windows requires a sealed payload.
     static QByteArray open(const QByteArray &sealed, const QString &context);
 };
 

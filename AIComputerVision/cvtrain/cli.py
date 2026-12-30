@@ -1,8 +1,5 @@
 """Command line interface for the AIComputerVision training pipeline.
 
-Kept as a thin wrapper so the legacy entry point (``TrainModel.py``, referenced
-by ``AppConstants::AIProcessor::trainScript()``) keeps working unchanged.
-
 This module is also the package's **composition root**: it is the only place
 that names a concrete :class:`~cvtrain.backend.TrainingBackend` and hands it to
 :mod:`cvtrain.trainer`, so the orchestrator stays free of framework choices.
@@ -22,7 +19,6 @@ from .config import (
     DEFAULT_DATA_YAML,
     DEFAULT_EPOCHS,
     DEFAULT_IMGSZ,
-    DEFAULT_MODELS,
     DEFAULT_MODELS_DIR,
     DEFAULT_OPSET,
     DEFAULT_RUNS_DIR,
@@ -100,7 +96,8 @@ def _keep_count(raw: str) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="TrainModel.py",
+        prog="python -m cvtrain.cli",
+        allow_abbrev=False,
         description="Train and export YOLO detection/segmentation/tracking models to ONNX.",
     )
     parser.add_argument("--version", action="version", version=f"cvtrain {__version__}")
@@ -139,7 +136,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     selection = parser.add_argument_group(
         "model selection",
-        f"select one or more; with no flag the default set is trained ({', '.join(DEFAULT_MODELS)})",
+        "select at least one model for training, checks or dry runs",
     )
     for key in MODEL_REGISTRY.keys():
         spec = MODEL_REGISTRY[key]
@@ -305,6 +302,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.prune_runs is not None:
             return _prune_runs(Path(args.runs_dir), args.prune_runs)
 
+        if not args.models:
+            parser.error("select at least one model: " + ", ".join(f"--{key}" for key in MODEL_REGISTRY.keys()))
         cfg = config_from_args(args)
         # Composition root: the orchestrator is handed a backend, never left to
         # invent one. Constructing the adapter is free — it imports nothing
@@ -320,3 +319,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         LOG.exception("Training failed: %s", exc)
         return int(ExitCode.FAILURE)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
