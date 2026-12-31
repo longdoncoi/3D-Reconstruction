@@ -63,16 +63,32 @@ Chỉ huấn luyện khi được yêu cầu riêng. Lệnh huấn luyện yêu 
 2. Chạy các bước dưới đây trên bản sao thử trước. Mỗi lệnh phải trả mã 0
    trước khi thực hiện bước tiếp. Chỉ chạy thao tác tương ứng với dữ liệu
    thực tế. Không tạo khóa mới thay cho khóa bị mất.
-3. Đặt `APP_DATA_DIR` bằng thư mục dữ liệu cha mà Qt sử dụng. Thư mục này
-   chứa `Config`, `Upload`, `Thumbnails` và `AIAssistant`. Lấy đường dẫn
-   từ cấu hình triển khai. Các ví dụ giả định thư mục đích đã được tạo với
-   quyền phù hợp, cùng môi trường và người dùng chạy ứng dụng.
+3. Xác định riêng hai đường dẫn dưới đây cho đúng tài khoản chạy ứng dụng.
+   Khi diễn tập, trỏ cả hai tới bản sao được bảo vệ. Tạo trước các thư mục
+   đích với quyền phù hợp.
+   - Đặt `APP_DATA_DIR` theo môi trường **của tiến trình Python**. Khi Qt
+     khởi chạy dịch vụ, `AIServerProcessController` luôn truyền giá trị
+     `QStandardPaths::AppDataLocation` của ứng dụng, kể cả bản phát triển.
+     Dữ liệu Python nằm trong thư mục con `AIAssistant`. Nếu chạy dịch vụ
+     riêng với thư mục dữ liệu tùy chỉnh, đối chiếu `$state` và `$cache`
+     với đường dẫn thực tế của dịch vụ trước khi chạy.
+   - Đặt `QT_PROFILE_ROOT` cho phiên PowerShell bảo trì, trỏ thẳng đến
+     `AppConfig::dataRootDir()`, nơi chứa `Config`, `Upload` và `Thumbnails`.
+     Bản cài đặt dùng `<AppDataLocation>/3D-Reconstruction`. Bản phát triển
+     dùng thư mục dự án có `CMakeLists.txt` mà Qt tìm được từ thư mục chứa
+     ứng dụng. Biến này chỉ dùng trong ví dụ, không đổi nơi Qt lưu dữ liệu.
 
 ```powershell
-if (-not $env:APP_DATA_DIR) { throw "Chưa chọn hồ sơ dữ liệu" }
-$root = (Resolve-Path -LiteralPath $env:APP_DATA_DIR).Path
-$state = Join-Path $root 'AIAssistant'
+if (-not $env:APP_DATA_DIR -or -not $env:QT_PROFILE_ROOT) { throw "Chưa chọn đủ hai thư mục" }
+$qtRoot = (Resolve-Path -LiteralPath $env:QT_PROFILE_ROOT).Path
+if (-not ((Test-Path -LiteralPath (Join-Path $qtRoot 'Config/Config.ini') -PathType Leaf) -or
+          (Test-Path -LiteralPath (Join-Path $qtRoot 'Config/Config_User.ini') -PathType Leaf))) {
+    throw "Không tìm thấy cấu hình hồ sơ Qt"
+}
+$pythonRoot = (Resolve-Path -LiteralPath $env:APP_DATA_DIR).Path
+$state = Join-Path $pythonRoot 'AIAssistant'
 $cache = Join-Path $state 'Cache'
+[pscustomobject]@{ Qt = $qtRoot; Python = $state; Cache = $cache }
 $upgrade = '.\build\Release\QtDataUpgrade.exe'
 $script = 'AIAssistant/scripts/upgrade_state.py'
 ```
@@ -93,9 +109,9 @@ python $script --apply --key $key
 ### Hồ sơ Qt
 
 ```powershell
-& $upgrade --check $root
-& $upgrade --apply $root
-& $upgrade --check $root
+& $upgrade --check $qtRoot
+& $upgrade --apply $qtRoot
+& $upgrade --check $qtRoot
 ```
 
 - Đối chiếu `files`, `verified`, `completed`, `failed`, `pending` và
@@ -156,6 +172,12 @@ Kiểm tra lại trạng thái, ID, chủ sở hữu, phiên và số bản ghi 
 khởi động lại. Mỗi lệnh Python báo kết quả cho một tệp. Trường `changes`
 ở chế độ `--check` cho biết tệp có cần thay đổi hay không.
 
+Khi tạo SQLite hoặc hàng đợi mới, công cụ ghi tệp xác nhận `.upgrade-v1`
+cạnh đích. Giữ tệp này cùng đích trên cùng hệ thống tệp và giữ nguyên
+đường dẫn nguồn cho đến khi kết thúc thời hạn khôi phục. Đích trùng khớp
+đã có sẵn không được cấp xác nhận. Khi gặp tệp xác nhận còn sót sau gián
+đoạn, dừng và đối chiếu với bản sao đồng bộ trước khi chạy tiếp.
+
 ## Mở lại hoặc khôi phục
 
 - Thay toàn bộ bộ cài một lần khi các bước trên đã đạt. Vẫn đóng luồng
@@ -167,8 +189,11 @@ khởi động lại. Mỗi lệnh Python báo kết quả cho một tệp. Trư
   giữ luồng nhận yêu cầu đóng. Khi xác nhận toàn bộ, mở lại và theo dõi
   lỗi giải mã, lỗi quyền, tác vụ treo, lỗi plugin và kết quả trả về.
 - Nếu lỗi khi chưa có ghi mới, dừng mọi tiến trình. Dùng `--rollback`
-  với đúng tham số nguồn và đích của lần chuyển Python. Chạy
-  `& $upgrade --rollback $root` nếu đã chuyển hồ sơ Qt, rồi khôi phục khóa
+  với đúng tham số nguồn và đích của lần chuyển Python. Chỉ đích do công
+  cụ tạo và còn khớp với tệp xác nhận mới được chuyển sang `.rolled-back`.
+  Nếu thiếu xác nhận, đích được giữ nguyên (`changes=0`). Đối chiếu với
+  kết quả `--apply` ban đầu trước khi mở lại. Chạy
+  `& $upgrade --rollback $qtRoot` nếu đã chuyển hồ sơ Qt, rồi khôi phục khóa
   bằng `python $script --rollback --key $key` nếu đã bọc khóa. Khôi phục
   đồng thời bộ cài, cấu hình và dữ liệu về cùng mốc. Đối chiếu mã băm
   cùng khả năng mở hội thoại và tiếp tục tác vụ trước khi mở lại.

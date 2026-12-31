@@ -2,6 +2,9 @@
 
 #include <QCryptographicHash>
 #include <QRandomGenerator>
+#include <QRegularExpression>
+
+#include <optional>
 
 #include <openssl/evp.h>
 
@@ -47,6 +50,26 @@ QByteArray pbkdf2HmacSha256(const QByteArray &password, const QByteArray &salt,
     return derived;
 }
 
+struct PasswordHash {
+    int iterations;
+    QByteArray salt;
+    QByteArray digest;
+};
+
+std::optional<PasswordHash> parsePasswordHash(const QString &value)
+{
+    // QByteArray::fromHex silently skips non-hex characters. Check whole byte
+    // pairs before decoding, including the minimum salt accepted at login.
+    static const QRegularExpression format(QStringLiteral(
+        R"(\Apbkdf2\$([0-9]+)\$((?:[a-fA-F0-9]{2}){8,})\$([a-fA-F0-9]{64})\z)"));
+    const auto match = format.match(value);
+    if (!match.hasMatch()) return std::nullopt;
+    const int iterations = match.captured(1).toInt();
+    if (iterations <= 0 || iterations > kMaxPbkdf2Iterations) return std::nullopt;
+    return PasswordHash{iterations, QByteArray::fromHex(match.captured(2).toLatin1()),
+                        QByteArray::fromHex(match.captured(3).toLatin1())};
+}
+
 } // namespace
 
 namespace CryptoUtils {
@@ -65,24 +88,15 @@ QString hashPassword(const QString &password)
 
 CRYPTO_NOINLINE bool verifyPassword(const QString &password, const QString &storedHash)
 {
-    if (!isModernPasswordHash(storedHash)) return false;
-    const QStringList parts =
-        storedHash.mid(sizeof(kPbkdf2Prefix) - 1).split(kHashPrefixShell);
-    if (parts.size() != 3) return false;
-    bool okIterations = false;
-    const int iterations = parts[0].toInt(&okIterations);
-    const QByteArray salt = QByteArray::fromHex(parts[1].toLatin1());
-    const QByteArray expected = QByteArray::fromHex(parts[2].toLatin1());
-    if (!okIterations || iterations <= 0 || iterations > kMaxPbkdf2Iterations
-        || salt.size() < kSaltBytes / 2 || expected.isEmpty())
-        return false;
-    const QByteArray candidate = pbkdf2HmacSha256(password.toUtf8(), salt, iterations);
-    return !candidate.isEmpty() && constantTimeEquals(expected, candidate);
+    const auto parsed = parsePasswordHash(storedHash);
+    if (!parsed) return false;
+    const QByteArray candidate = pbkdf2HmacSha256(password.toUtf8(), parsed->salt, parsed->iterations);
+    return !candidate.isEmpty() && constantTimeEquals(parsed->digest, candidate);
 }
 
 bool isModernPasswordHash(const QString &storedHash)
 {
-    return storedHash.startsWith(QString::fromLatin1(kPbkdf2Prefix));
+    return parsePasswordHash(storedHash).has_value();
 }
 
 QString sha256Hex(const QString &value)

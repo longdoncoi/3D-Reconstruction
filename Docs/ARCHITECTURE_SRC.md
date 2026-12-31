@@ -16,7 +16,7 @@
 | 1 | Ranh giới kiến trúc | `cmake -DSOURCE_DIR=<repo> -P tests/CheckArchitectureBoundaries.cmake` | 16 nhóm luật: plugin↔service, service↔app, confinement của singleton, khớp heavy/light PCH, `src/utils` không heavy SDK, teardown có biên (không `waitForFinished()` trần), event filter phải gỡ được, không dò cửa sổ shell, blocking I/O không qua pool không sở hữu, include path của plugin không chứa `src/core`, **mỗi lời gọi inference phải đi qua exception guard**, plugin không ghi vào `ServiceRegistry`, `IAIService` không phơi loader đồng bộ, **bề mặt công khai không include header nội bộ**, **`src/core` không phụ thuộc ngược lên services/app/modules** |
 | 2 | Bộ test | `ctest --test-dir build -C Release --output-on-failure` | Hành vi quan sát được của toàn bộ hợp đồng đã test (51 CTest entry: 44 executable + 7 CMake-script test) |
 | 3 | Coverage gate | `python tests/coverage_gate.py` | Mọi TU đo được có floor riêng; không TU nào "thoát" khỏi phép đo; **floor không được hạ** dưới baseline đã commit; floor là **giá trị nhỏ hơn** trong hai môi trường tham chiếu (local VS 17.12/Qt 6.9.3 và CI VS 18/Qt 6.5.3) vì PDB gán số dòng thực thi khác nhau cho cùng một file nguồn |
-| 4 | Mutation check | `python tests/mutation_check.py` | Mọi quyết định bảo vệ (guard) đã được *ghim*: đảo quyết định → test phải đỏ (124 mutant) |
+| 4 | Mutation check | `python tests/mutation_check.py` | Mọi quyết định bảo vệ (guard) đã được *ghim*: đảo quyết định → test phải đỏ (129 mutant) |
 
 **Tiền kiểm của gate 4 (đóng 2026-10-22).** Gate 4 từng **chết âm thầm**: một mutant trỏ vào `src/core/ServiceRegistry.h` sau khi file đã chuyển sang `src/include/`, nên script abort bằng `FileNotFoundError` *sau* khi pre-flight đã xanh — trông như gate đã chạy và không báo gì. Ba commit mang theo mutant hỏng, và tuyên bố "52/52 mutant ✅" chưa từng được kiểm chứng.
 
@@ -72,16 +72,16 @@ C6 nói rõ: một guard chỉ được coi là đóng khi nó ghim **cả lớp
 và §4.12 là ba lần đóng lớp đó, và mỗi lần kèm **một mutant cho mỗi thể hiện
 còn lại** — không phải một mutant đại diện.
 
-### Số đo theo lớp (2026-12-30, MSVC 2022 / VS 17.12, Release)
+### Số đo theo lớp (2026-12-31, MSVC 2022 / VS 17.12, Release)
 
 | lớp | file .cpp | dòng đo được | tỉ lệ |
 |-----|-----------|----------------|--------|
-| `src/core` (kernel + guard) | 13 | 1 216 / 1 228 | 99,0 % |
+| `src/core` (kernel + guard) | 13 | 1 225 / 1 237 | 99,0 % |
 | `src/app` (composition root) | 2 | 197 / 248 | 79,4 % |
 | `src/services` | 43 | 3 633 / 4 727 | 76,9 % |
 | `src/utils` (tiện ích dùng chung) | 9 | 412 / 470 | 87,7 % |
 | `src/modules` (lớp plugin) | 35 | 3 447 / 5 063 | 68,1 % |
-| **tổng** | **102** | **8 905 / 11 736** | **75,9 %** |
+| **tổng** | **102** | **8 914 / 11 745** | **75,9 %** |
 
 `src/services` có 44 translation unit **nguồn** nhưng 43 file **đo được**:
 `PanStyle.cpp` chỉ là VTK boilerplate (`vtkStandardNewMacro`), nằm trong
@@ -997,7 +997,7 @@ Bốn gate đều chạy offline (không tải ONNX Runtime 323 MB, không cài 
 | 1 | `cmake -DSOURCE_DIR=<repo> -P tests/CheckArchitectureBoundaries.cmake` | exit 0 | một luật ranh giới bị vi phạm |
 | 2 | `ctest --test-dir build -C Release --output-on-failure` | 51/51 | một hợp đồng quan sát được bị phá |
 | 3 | `python tests/coverage_gate.py` | "102 file(s) at or above their floors" | một file đã **thoát** khỏi phép đo, hoặc coverage **tụt** dưới floor |
-| 4 | `python tests/mutation_check.py` | Mục tiêu "124/124 killed, 0 survived, 0 stale, 0 invalid" | một quyết định bảo vệ **không còn được ghim** |
+| 4 | `python tests/mutation_check.py` | Mục tiêu "129/129 killed, 0 survived, 0 stale, 0 invalid" | một quyết định bảo vệ **không còn được ghim** |
 
 Bước 4 **tự kiểm mục tiêu của mình trước khi rebuild** (file tồn tại, anchor
 đúng một lần, header đã ghim) — nên nó đỏ **ngay** với danh sách mutant hỏng,

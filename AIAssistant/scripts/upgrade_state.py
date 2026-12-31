@@ -3,7 +3,8 @@
 Use --key PATH for a Windows-generated local key or --sqlite ORIGINAL TARGET
 for a task/checkpoint DB. Keep the source tree under the original account's
 access controls. Never run while a writer is connected. A rollback keeps the
-new database alongside its target under a .rolled-back suffix for inspection.
+new database or queue alongside its target under a .rolled-back suffix.
+Keep the adjacent .upgrade-v1 receipt until the rollback window closes.
 """
 from __future__ import annotations
 
@@ -136,6 +137,40 @@ def _digest(path: Path) -> bytes:
         return hashlib.file_digest(stream, "sha256").digest()
 
 
+def _receipt(source: Path, file: Path) -> bytes:
+    """Bind a frozen source to the actual file published by this migration."""
+    stat = file.stat()
+    identity = f"{stat.st_dev}:{stat.st_ino}".encode("ascii")
+    return hashlib.sha256(os.fsencode(source.resolve()) + b"\0" + identity + _digest(file)).hexdigest().encode("ascii")
+
+
+def _install_new(source: Path, stage: Path, target: Path) -> None:
+    # The hard link keeps the staged file's identity. Publish its receipt
+    # first so even an interrupted apply cannot create an untracked target.
+    receipt = target.with_name(target.name + ".upgrade-v1")
+    staged_receipt = stage.with_name("receipt")
+    _write(staged_receipt, _receipt(source, stage))
+    _publish(staged_receipt, receipt)
+    try:
+        _publish(stage, target)
+    except OSError:
+        receipt.unlink()
+        raise
+
+
+def _rollback_created(source: Path, target: Path) -> bool:
+    receipt = target.with_name(target.name + ".upgrade-v1")
+    _require(not receipt.is_symlink(), "unsafe receipt")
+    if not receipt.exists():
+        return False
+    _require(receipt.read_bytes() == _receipt(source, target), "destination identity changed")
+    _publish(target, target.with_name(target.name + ".rolled-back"))
+    target.unlink()
+    receipt.unlink()
+    _fsync_directory(target.parent)
+    return True
+
+
 def upgrade_database(source: Path, target: Path, mode: str) -> bool:
     """Publish only verified copies. The original and its WAL remain in place."""
     _require(source.is_file() and not source.is_symlink(), "missing database")
@@ -149,15 +184,11 @@ def upgrade_database(source: Path, target: Path, mode: str) -> bool:
         _snapshot(source, stage)
         if target.exists():
             _require(_digest(stage) == _digest(target), "destination changed")
-            if mode != "rollback":
-                return False
-            _publish(target, target.with_name(target.name + ".rolled-back"))
-            target.unlink()
-            _fsync_directory(target.parent)
+            return mode == "rollback" and _rollback_created(source, target)
         elif mode == "rollback":
             return False
         elif mode == "apply":
-            _publish(stage, target)
+            _install_new(source, stage, target)
             _require(_digest(stage) == _digest(target), "database readback failed")
     return True
 
@@ -174,6 +205,36 @@ def existing_cipher() -> AesGcmFieldCipher:
     raise StorageKeyError(message)
 
 
+def _validate_pending(request_id: str, entry: dict) -> None:
+    """Check what UIActionService and ApprovalService consume after popping."""
+    _require(isinstance(entry.get("task"), str) and bool(entry["task"].strip()), "missing task")
+    ack = entry.get("ui_ack", False)
+    _require(isinstance(ack, bool), "invalid acknowledgement flag")
+    # A chained UI acknowledgement deliberately has no tool field.
+    tool = entry.get("tool", "application_action" if ack else None)
+    _require(isinstance(tool, str) and bool(tool.strip()) and tool not in RETIRED_TOOL_NAMES, "invalid tool")
+    params = entry.get("params")
+    _require(isinstance(params, dict), "missing parameters")
+    if ack:
+        _require(tool == "application_action" and params.get("request_id", request_id) == request_id,
+                 "inconsistent acknowledgement")
+        following = entry.get("next_actions", [])
+        _require(isinstance(following, list) and all(isinstance(item, dict) and validate_action_params(item)[1] is None
+                                                    for item in following), "invalid queued action")
+    if tool == "application_action":
+        _require(validate_action_params(params)[1] is None, "stale action")
+
+    validate_steps(entry.get("steps", [] if ack else None))
+    iteration = entry.get("iteration", 0 if ack else None)
+    _require(type(iteration) is int and iteration >= 0, "invalid iteration")
+    messages = entry.get("messages", [] if ack else None)
+    _require(isinstance(messages, list) and all(isinstance(message, dict) and "content" in message
+                                               for message in messages), "invalid messages")
+    if not ack or messages or "temperature" in entry:
+        temperature = entry.get("temperature")
+        _require(type(temperature) in (int, float) and 0 <= temperature <= 1.5, "invalid temperature")
+
+
 def _pending_records(payload: str, owners: dict[str, str]) -> dict[str, dict]:
     """Require independent, per-request owner evidence. Never infer a tenant."""
     records = json.loads(payload)
@@ -185,12 +246,7 @@ def _pending_records(payload: str, owners: dict[str, str]) -> dict[str, dict]:
                  "invalid pending entry")
         _require("owner" not in entry or entry["owner"] == owner, "conflicting owner")
         _require(isinstance(entry.get("session_id"), str) and bool(entry["session_id"].strip()), "missing session")
-        _require(isinstance(entry.get("tool"), str) and entry["tool"] not in RETIRED_TOOL_NAMES,
-                 "retired tool, finish with the previous release")
-        validate_steps(entry["steps"] if "steps" in entry else [])
-        if entry["tool"] == "application_action":
-            params = entry.get("params")
-            _require(isinstance(params, dict) and validate_action_params(params)[1] is None, "stale action")
+        _validate_pending(request_id, entry)
         entry["owner"] = owner
     return records
 
@@ -207,11 +263,7 @@ def upgrade_pending(source: Path, target: Path, owners: Path, mode: str) -> bool
     if target.exists():
         current = json.loads(cipher.open(target.read_text("utf-8"), context=context))
         _require(records == current, "pending queue changed")
-        if mode != "rollback":
-            return False
-        _publish(target, target.with_name(target.name + ".rolled-back"))
-        target.unlink()
-        _fsync_directory(target.parent)
+        return mode == "rollback" and _rollback_created(source, target)
     elif mode == "rollback":
         return False
     elif mode == "apply":
@@ -219,7 +271,7 @@ def upgrade_pending(source: Path, target: Path, owners: Path, mode: str) -> bool
             stage = Path(folder) / "pending"
             _write(stage, cipher.seal(json.dumps(records), context=context).encode("ascii"))
             _require(json.loads(cipher.open(stage.read_text("ascii"), context=context)) == records, "queue mismatch")
-            _publish(stage, target)
+            _install_new(source, stage, target)
     return True
 
 

@@ -166,7 +166,7 @@ attributed the hits to the call site). The helper is therefore marked
 `ATREST_NOINLINE`, so the measurement stays honest instead of silently
 reporting a gap.
 
-### Measured reference (2026-12-30, MSVC 2022 / VS 17.12, Release)
+### Measured reference (2026-12-31, MSVC 2022 / VS 17.12, Release)
 
 **composition root**
 
@@ -180,12 +180,12 @@ reporting a gap.
 | file | measured | floor |
 |------|----------|-------|
 | `src/core/atrestcipher.cpp` | 100.0 % (146/146) | 100 |
-| `src/core/cryptoutils.cpp` | 100.0 % (37/37) | 100 |
+| `src/core/cryptoutils.cpp` | 100.0 % (39/39) | 100 |
 | `src/core/licensekeyledger.cpp` | 100.0 % (84/84) | 100 |
 | `src/core/otpstore.cpp` | 100.0 % (22/22) | 100 |
 | `src/core/signalbus.cpp` | 100.0 % (2/2) | 100 |
-| `src/core/useraccountstore.cpp` | 100.0 % (113/113) | 100 |
-| `src/core/usermanager.cpp` | 100.0 % (343/343) | 100 |
+| `src/core/useraccountstore.cpp` | 100.0 % (119/119) | 100 |
+| `src/core/usermanager.cpp` | 100.0 % (344/344) | 100 |
 | `src/core/usersettingsstore.cpp` | 100.0 % (59/59) | 100 |
 | `src/core/appconfig.cpp` | 98.8 % (79/80) | 98 |
 | `src/core/pluginhost.cpp` | 98.1 % (152/155) | 97 |
@@ -670,4 +670,4 @@ Discipline (mirrors `AIAssistant/scripts/mutation_check.py`):
   build (or run the gate in CI) while it runs;
 * `--only SUBSTR` runs a subset by label.
 
-Release target for the extended suite is **124/124 killed, 0 survived, 0 stale, 0 invalid**.
+Release target for the extended suite is **129/129 killed, 0 survived, 0 stale, 0 invalid**.

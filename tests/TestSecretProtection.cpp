@@ -4,6 +4,7 @@
 #include <QSettings>
 #include <QTemporaryDir>
 
+#include "CryptoUtils.h"
 #include "LicenseKeyLedger.h"
 #include "SecretVault.h"
 #include "QtDataUpgrade.h"
@@ -35,6 +36,7 @@ class TestSecretProtection : public QObject {
 private slots:
     void offlineUpgradeProtectsAllAccountsAndLicenseReferences();
     void offlineUpgradeRejectsConflictsWithoutWriting();
+    void offlineUpgradeChecksEveryListedPassword();
     void vaultFailsClosedWhenProtectionIsUnavailable();
     void vaultClassifiesEveryStoredForm();
     void secretKeyNeverReachesThePlaintextNamespace();
@@ -408,6 +410,34 @@ void TestSecretProtection::offlineUpgradeProtectsAllAccountsAndLicenseReferences
     QVERIFY(run(temp.path(), Mode::Rollback).restored);
     QCOMPARE(readRawIni(path), before);
 #endif
+}
+
+void TestSecretProtection::offlineUpgradeChecksEveryListedPassword()
+{
+    using namespace QtDataUpgrade;
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    QVERIFY(QDir().mkpath(temp.filePath("Config")));
+    const auto path = temp.filePath("Config/Config_User.ini");
+    QSettings data(path, QSettings::IniFormat);
+    const QString valid = CryptoUtils::hashPassword("valid");
+    const QString field = "User_bob/password_hash";
+    data.setValue("Users/usernames", QStringList{"alice", "bob"});
+    data.setValue("User_alice/password_hash", valid);
+    for (const auto &bad : QStringList{QString(), "pbkdf2$broken", valid.chopped(2),
+                                       valid + "x", QString(valid).replace("100000$", "1000001$"),
+                                       QString(valid).insert(valid.indexOf('$', 7) + 1, "zz")}) {
+        if (bad.isEmpty()) data.remove(field);
+        else data.setValue(field, bad);
+        data.sync();
+        const auto before = readRawIni(path);
+        QCOMPARE(run(temp.path(), Mode::Check).error, QStringLiteral("password_reset_required"));
+        QCOMPARE(run(temp.path(), Mode::Apply).error, QStringLiteral("password_reset_required"));
+        QCOMPARE(readRawIni(path), before);
+    }
+    data.setValue(field, valid);
+    data.sync();
+    QCOMPARE(run(temp.path(), Mode::Check).error, QString());
 }
 
 void TestSecretProtection::offlineUpgradeRejectsConflictsWithoutWriting()

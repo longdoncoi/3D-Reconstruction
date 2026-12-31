@@ -229,7 +229,7 @@ class Mutant:
 #: Post-verb polite normalization, coordinated verb inheritance and raw
 #: classification steps for resume validation add seven more.
 #: Desktop cutover adds seven checks for state, owners, the registry and offline rollback.
-MIN_MUTANTS = 818
+MIN_MUTANTS = 833
 
 MUTANTS: tuple[Mutant, ...] = (
     Mutant(
@@ -259,6 +259,111 @@ MUTANTS: tuple[Mutant, ...] = (
         "if False:",
         ("tests.unit.test_plugin_tool_bridge",),
         "a plugin can register a retired action with a new policy",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "if not receipt.exists():",
+        "if False:",
+        ("tests.unit.test_upgrade_state",),
+        "rollback treats a pre-existing destination as a new publication",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "not receipt.is_symlink()",
+        "True",
+        ("tests.unit.test_upgrade_state",),
+        "rollback follows an indirect receipt",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "receipt.read_bytes() == _receipt(source, target)",
+        "True",
+        ("tests.unit.test_upgrade_state",),
+        "rollback moves a replacement with identical contents",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "_require(isinstance(entry.get(\"task\"), str) and bool(entry[\"task\"].strip()),",
+        "_require(True,",
+        ("tests.unit.test_upgrade_state",),
+        "resume pops an action without a usable task",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "isinstance(ack, bool)",
+        "True",
+        ("tests.unit.test_upgrade_state",),
+        "a string can turn an approval into a desktop acknowledgement",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "entry.get(\"tool\", \"application_action\" if ack else None)",
+        "entry.get(\"tool\")",
+        ("tests.unit.test_upgrade_state",),
+        "a genuine chained acknowledgement is rejected",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "and tool not in RETIRED_TOOL_NAMES",
+        "",
+        ("tests.unit.test_upgrade_state",),
+        "a retired tool is accepted for approval",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "isinstance(params, dict), \"missing parameters\"",
+        "True, \"missing parameters\"",
+        ("tests.unit.test_upgrade_state",),
+        "an approval can reach resume without parameter data",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "tool == \"application_action\" and params.get(\"request_id\", request_id) == request_id",
+        "True",
+        ("tests.unit.test_upgrade_state",),
+        "an unrelated request ID can resume an acknowledgement",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "validate_action_params(item)[1] is None",
+        "True",
+        ("tests.unit.test_upgrade_state",),
+        "the next queued desktop action is not validated",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "validate_action_params(params)[1] is None",
+        "True",
+        ("tests.unit.test_upgrade_state",),
+        "an unknown desktop action can be migrated",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "validate_steps(entry.get(\"steps\", [] if ack else None))",
+        "validate_steps(entry.get(\"steps\", []))",
+        ("tests.unit.test_upgrade_state",),
+        "approval omits its required step history",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "type(iteration) is int and iteration >= 0",
+        "True",
+        ("tests.unit.test_upgrade_state",),
+        "invalid iteration is accepted at the resume boundary",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "entry.get(\"messages\", [] if ack else None)",
+        "entry.get(\"messages\", [])",
+        ("tests.unit.test_upgrade_state",),
+        "approval omits its required message history",
+    ),
+    Mutant(
+        "scripts/upgrade_state.py",
+        "type(temperature) in (int, float) and 0 <= temperature <= 1.5",
+        "True",
+        ("tests.unit.test_upgrade_state",),
+        "resume accepts missing or invalid temperature",
     ),
     Mutant(
         "scripts/upgrade_state.py",

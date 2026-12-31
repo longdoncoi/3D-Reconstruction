@@ -91,6 +91,12 @@ Settings readSettings(const QString &path)
 QByteArray configuration(const QString &path, const QByteArray &original, Result &result)
 {
     const auto input = readSettings(path);
+    // A missing key never appears in allKeys(), but the login store loads
+    // every name in this list, including accounts with no password field.
+    for (const auto &user : input.value("Users/usernames").toStringList()) {
+        const auto hash = input.value("User_" + user + "/password_hash").toString();
+        require(CryptoUtils::isModernPasswordHash(hash), "password_reset_required");
+    }
     auto next = input;
     for (auto it = input.cbegin(); it != input.cend(); ++it) {
         const auto name = it.key();

@@ -768,8 +768,8 @@ lint (`E/W/F/I/BLE/S/RUF/C90/N/TRY`, complexity ≤ 15), thiết lập mypy stri
 sàn coverage theo branch (`fail_under = 100`), nên lần chạy cục bộ và CI đo cùng
 một thứ. Các chỉ tiêu của bản triển khai được ghi trong
 `Docs/SCORECARD.md` (ADR 0032). Mục tiêu **100.00%** statement *và*
-branch toàn package (14 395 statement / 4 026 branch, 2 744 test);
-ngưỡng mutation yêu cầu **818/818** killed, 0 survived, 0 stale trong sandbox
+branch toàn package (14 395 statement / 4 026 branch, 2 748 test);
+ngưỡng mutation yêu cầu **833/833** killed, 0 survived, 0 stale trong sandbox
 biệt lập của ADR 0056/0058/0059/0060/0061/0062/0063/0064/0065/0066/0067/0068.
 Số mutant tối thiểu cũng là một cổng
 (`MIN_MUTANTS`): xoá một mutant là một quyết định, và cổng biến nó thành

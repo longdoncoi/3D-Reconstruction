@@ -486,6 +486,46 @@ MUTANTS: tuple[Mutant, ...] = (
         "TestUserManagerCrypto",
         "the ceiling on the stored PBKDF2 work factor is removed",
     ),
+    Mutant(
+        "tools/upgrade/QtDataUpgrade.cpp",
+        "require(CryptoUtils::isModernPasswordHash(hash), \"password_reset_required\");",
+        "require(hash.isEmpty() || CryptoUtils::isModernPasswordHash(hash), \"password_reset_required\");",
+        "TestSecretProtection",
+        "TestSecretProtection",
+        "a listed account with no stored password is skipped at cutover",
+    ),
+    Mutant(
+        "src/core/CryptoUtils.cpp",
+        "return parsePasswordHash(storedHash).has_value();",
+        "return storedHash.startsWith(\"pbkdf2$\");",
+        "TestSecretProtection",
+        "TestSecretProtection",
+        "a truncated credential passes the offline check",
+    ),
+    Mutant(
+        "src/core/CryptoUtils.cpp",
+        "iterations <= 0 || iterations > kMaxPbkdf2Iterations",
+        "iterations <= 0 || iterations > 2 * kMaxPbkdf2Iterations",
+        "TestUserManagerCrypto",
+        "TestUserManagerCrypto",
+        "an excessive stored work factor passes preflight",
+    ),
+    Mutant(
+        "src/core/UserAccountStore.cpp",
+        "if (sealed.isEmpty()) return false;",
+        "if (sealed.isEmpty()) return true;",
+        "TestUserManagerCrypto",
+        "TestUserManagerCrypto",
+        "a failed license encryption reports success",
+    ),
+    Mutant(
+        "src/core/UserManager.cpp",
+        "if (!m_accounts.saveLicense(user)) {",
+        "if (!m_accounts.saveLicense(user) && key.isEmpty()) {",
+        "TestUserManagerCrypto",
+        "TestUserManagerCrypto",
+        "activation consumes the ledger key on protection failure",
+    ),
     # ── UserManager: a consumed license key must stay consumed
     Mutant(
         "src/core/UserManager.cpp",
@@ -1513,7 +1553,7 @@ MUTANTS: tuple[Mutant, ...] = (
 # gate into a failing one. It is not lowered to make a run pass — a mutant that
 # no longer applies is replaced, not removed.
 #
-# 99 is the number of load-bearing decisions the guard layer pins today
+# The guard layer pins decisions across the application and upgrade tool
 # (PluginHost, ServiceRegistry (incl. ServiceKey uniqueness), SecretVault,
 # CryptoUtils, UserManager, LicenseKeyLedger, OtpStore, UserSettingsStore,
 # ReconstructionService
@@ -1527,7 +1567,7 @@ MUTANTS: tuple[Mutant, ...] = (
 # ServiceRegistry read-only surface, GuardedApplication barrier, IAIService
 # loader seam, VideoTrackerThread terminate fallback, teardown rule,
 # MainWindow tab contract).
-MIN_MUTANTS = 124
+MIN_MUTANTS = 129
 
 
 #: Header-only files on the plugin-facing surface carry load-bearing decisions

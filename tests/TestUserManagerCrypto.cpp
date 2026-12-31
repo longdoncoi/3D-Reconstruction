@@ -68,6 +68,7 @@ private slots:
     void secretVaultRoundtrip();
     void unmarkedSecretsAreRejected();
     void licenseKeysStoredEncrypted();
+    void failedActivationPreservesAccountAndLedger();
     void administrationRequiresTheAdminRole();
 
 private:
@@ -356,6 +357,7 @@ void TestUserManagerCrypto::accountStoreOwnsCredentialMap()
     QVERIFY(dir.isValid());
     QSettings settings(dir.path() + "/store.ini", QSettings::IniFormat);
     UserAccountStore store;
+    QVERIFY(!store.saveLicense(UserInfo{}));
     store.attachSettings(&settings);
 
     UserInfo info;
@@ -559,6 +561,16 @@ void TestUserManagerCrypto::licenseLifecycleAndKeyLedger(){
     QVERIFY(code == AuthError::UserNotFound);
     QVERIFY(!users.activateLicenseKey("licensed", "bad-key", err, &code));
     QVERIFY(code == AuthError::InvalidKey);
+#ifdef Q_OS_WIN
+    const QDate trialExpiry = users.userInfo("licensed").licenseExpiry;
+    SecretVault::setProtectionFailureForTesting(true);
+    const bool activated = users.activateLicenseKey("licensed", key, err, &code);
+    SecretVault::setProtectionFailureForTesting(false);
+    QVERIFY(!activated);
+    QCOMPARE(users.licenseStatusStr("licensed"), QStringLiteral("Trial"));
+    QCOMPARE(users.userInfo("licensed").licenseExpiry, trialExpiry);
+    QVERIFY(users.userInfo("licensed").licenseKey.isEmpty());
+#endif
     QVERIFY(users.activateLicenseKey("licensed", key, err, &code));
     QCOMPARE(users.licenseStatusStr("licensed"), QStringLiteral("Activated"));
 
@@ -624,6 +636,11 @@ void TestUserManagerCrypto::cryptoUtilsHandlesLongKeys()
     QVERIFY(CryptoUtils::verifyPassword(password, hash));
     QVERIFY(!CryptoUtils::verifyPassword(password + QStringLiteral("x"), hash));
     QVERIFY(!CryptoUtils::verifyPassword(password, QStringLiteral("pbkdf2$broken")));
+    QVERIFY(!CryptoUtils::isModernPasswordHash(hash.chopped(2)));
+    QVERIFY(!CryptoUtils::verifyPassword(password, hash + "x"));
+    QVERIFY(!CryptoUtils::isModernPasswordHash(QString(hash).replace("100000$", "0$")));
+    QVERIFY(!CryptoUtils::isModernPasswordHash(QString(hash).replace("100000$", "1000001$")));
+    QVERIFY(!CryptoUtils::isModernPasswordHash(QString(hash).replace("100000$", "99999999999$")));
     QVERIFY(!CryptoUtils::verifyPassword(password, QStringLiteral("pbkdf2$1$00$00")));
     QVERIFY(CryptoUtils::constantTimeEquals(QByteArray("same"), QByteArray("same")));
     QVERIFY(!CryptoUtils::constantTimeEquals(QByteArray("short"), QByteArray("longer")));
@@ -671,6 +688,47 @@ void TestUserManagerCrypto::unmarkedSecretsAreRejected()
     QVERIFY(SecretVault::decrypt("plain:abc").isEmpty());
 #endif
     QVERIFY(SecretVault::decrypt("").isEmpty());
+}
+
+void TestUserManagerCrypto::failedActivationPreservesAccountAndLedger()
+{
+#ifdef Q_OS_WIN
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString ini = dir.filePath("users.ini");
+    QString error;
+    QVERIFY(users.loadConfig(ini));
+    QVERIFY(loginAsAdmin(error));
+    const QString first = users.generateLicenseKey();
+    const QString next = users.generateLicenseKey();
+    QVERIFY(users.activateLicenseKey("admin", first, error));
+    const UserInfo before = users.currentUser();
+    QFile file(ini);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto original = file.readAll();
+    file.close();
+
+    AuthError code = AuthError::None;
+    SecretVault::setProtectionFailureForTesting(true);
+    const bool activated = users.activateLicenseKey("admin", next, error, &code);
+    SecretVault::setProtectionFailureForTesting(false);
+    QVERIFY(!activated);
+    QCOMPARE(code, AuthError::Unknown);
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(users.currentUser().licenseKey, first);
+    QCOMPARE(users.currentUser().licenseStatus, before.licenseStatus);
+    QCOMPARE(users.currentUser().licenseExpiry, before.licenseExpiry);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), original);
+    file.close();
+    QVERIFY(users.loadConfig(ini));
+    QVERIFY(loginAsAdmin(error));
+    QCOMPARE(users.currentUser().licenseKey, first);
+    QVERIFY(users.activateLicenseKey("admin", next, error, &code));
+    QVERIFY(users.loadConfig(ini));
+    QVERIFY(loginAsAdmin(error));
+    QCOMPARE(users.currentUser().licenseKey, next);
+#endif
 }
 
 void TestUserManagerCrypto::licenseKeysStoredEncrypted()

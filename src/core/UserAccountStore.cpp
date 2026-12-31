@@ -51,23 +51,29 @@ void UserAccountStore::save()
         m_settings->setValue(section + "/email", user.email);
         m_settings->setValue(section + "/role",
                              user.role == UserRole::Admin ? "Admin" : "User");
-        const auto licensePath = section + "/license_key";
-        const auto previous = m_settings->value(licensePath).toString();
-        if (!user.licenseKey.isEmpty()) {
-            const auto sealed = SecretVault::encrypt(user.licenseKey);
-            if (!sealed.isEmpty()) m_settings->setValue(licensePath, sealed);
-        } else if (!previous.isEmpty() && !SecretVault::decrypt(previous).isEmpty()) {
-            m_settings->remove(licensePath);
-        }
-        m_settings->setValue(section + "/license_status", user.licenseStatus);
-        m_settings->setValue(section + "/license_expiry",
-                             user.licenseExpiry.isValid()
-                                 ? user.licenseExpiry.toString(Qt::ISODate) : "");
+        saveLicense(user);
         m_settings->setValue(section + "/trial_start",
                              user.trialStart.isValid()
                                  ? user.trialStart.toString(Qt::ISODate) : "");
         m_settings->setValue(section + "/avatar_path", user.avatarPath);
     }
+}
+
+bool UserAccountStore::saveLicense(const UserInfo &user)
+{
+    if (!m_settings) return false;
+    const QString section = "User_" + user.username;
+    const auto licensePath = section + "/license_key";
+    if (!user.licenseKey.isEmpty()) {
+        const auto sealed = SecretVault::encrypt(user.licenseKey);
+        if (sealed.isEmpty()) return false;
+        m_settings->setValue(licensePath, sealed);
+    } else if (!SecretVault::decrypt(m_settings->value(licensePath).toString()).isEmpty()) {
+        m_settings->remove(licensePath);
+    }
+    m_settings->setValue(section + "/license_status", user.licenseStatus);
+    m_settings->setValue(section + "/license_expiry", user.licenseExpiry.toString(Qt::ISODate));
+    return true;
 }
 
 void UserAccountStore::ensureDefaultAdmin(const QString &configPath)

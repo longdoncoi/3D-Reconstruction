@@ -370,13 +370,15 @@ bool UserManager::activateLicenseKey(const QString &username, const QString &key
     user.licenseKey    = key;
     user.licenseStatus = "Activated";
     user.licenseExpiry = QDate::currentDate().addYears(1);
+    if (!m_accounts.saveLicense(user)) {
+        error = "Không thể bảo vệ khóa bản quyền. Vui lòng thử lại.";
+        if (code) *code = AuthError::Unknown;
+        return false;
+    }
     m_accounts.update(user);
     m_licenseLedger.claim(key, username);
-    if (m_settings) {
-        m_accounts.save();
-        m_licenseLedger.save();
-        m_settings->sync();
-    }
+    m_licenseLedger.save();
+    m_settings->sync();
     return true;
 }
 

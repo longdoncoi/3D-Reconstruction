@@ -24,6 +24,8 @@ public:
 
     void load();
     void save();
+    /// Write the license fields together, leaving them untouched on protection failure.
+    bool saveLicense(const UserInfo &user);
     void ensureDefaultAdmin(const QString &configPath);
 
     bool contains(const QString &username) const;
